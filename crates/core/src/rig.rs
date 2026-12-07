@@ -1,0 +1,398 @@
+use std::collections::{BTreeMap, HashMap};
+
+use anyhow::{bail, Result};
+use glam::{Affine2, Vec2};
+use serde::Deserialize;
+
+use crate::geom::Rect;
+
+#[derive(Deserialize)]
+#[serde(remote = "Self")]
+pub struct Rig {
+    pub name: String,
+    #[serde(alias = "canvas_size")]
+    pub canvas: [f32; 2],
+    pub origin: [f32; 2],
+    pub scale: f32,
+    pub filter: Filter,
+    pub hitbox: [f32; 4],
+    parts: Vec<Part>,
+    #[serde(default)]
+    pub poses: BTreeMap<String, Pose>,
+    #[serde(default)]
+    pub modes: BTreeMap<String, String>,
+    #[serde(default)]
+    pub drives: toml::Table,
+    #[serde(skip)]
+    parents: Vec<Option<usize>>,
+    #[serde(skip)]
+    order: Vec<usize>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Filter {
+    Nearest,
+    Smooth,
+}
+
+#[derive(Deserialize)]
+pub struct Part {
+    pub name: String,
+    pub parent: Option<String>,
+    pub image: Image,
+    pub pivot: [f32; 2],
+    pub attach: [f32; 2],
+    pub z: i32,
+    #[serde(default, alias = "base_rotation")]
+    pub rot: f32,
+    #[serde(default = "flip_with_facing")]
+    pub flip_with_facing: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+pub enum Image {
+    File(String),
+    Variants(BTreeMap<String, String>),
+}
+
+pub type Pose = BTreeMap<String, PartPose>;
+pub type PoseState = Pose;
+
+#[derive(Deserialize)]
+#[serde(default)]
+pub struct PartPose {
+    pub rot: f32,
+    pub offset: [f32; 2],
+    pub scale: f32,
+    pub variant: Option<String>,
+}
+
+impl Default for PartPose {
+    fn default() -> Self {
+        Self {
+            rot: 0.0,
+            offset: [0.0, 0.0],
+            scale: 1.0,
+            variant: None,
+        }
+    }
+}
+
+pub enum Facing {
+    Right,
+    Left,
+}
+
+pub struct DrawPart<'a> {
+    pub part: &'a Part,
+    pub transform: Affine2,
+    pub image: &'a str,
+    pub variant: Option<&'a str>,
+}
+
+fn flip_with_facing() -> bool {
+    true
+}
+
+impl Rig {
+    pub fn from_toml(input: &str) -> Result<Self> {
+        let mut rig = Self::deserialize(toml::Deserializer::parse(input)?)?;
+        rig.validate()?;
+
+        for mode in [
+            "idle", "walk", "run", "sit", "sleep", "fall", "held", "startled", "curious", "landing",
+        ] {
+            rig.modes
+                .entry(mode.to_owned())
+                .or_insert_with(|| mode.to_owned());
+        }
+        Ok(rig)
+    }
+
+    fn validate(&mut self) -> Result<()> {
+        let [w, h] = self.canvas;
+        let canvas = Rect::new(0.0, 0.0, w, h);
+        if w <= 0.0 || h <= 0.0 || !w.is_finite() || !h.is_finite() {
+            bail!("canvas dimensions must be positive and finite");
+        }
+        if !canvas.contains(Vec2::from_array(self.origin)) {
+            bail!("origin must be inside the canvas");
+        }
+        let [x, y, w, h] = self.hitbox;
+        if !(w >= 0.0
+            && h >= 0.0
+            && canvas.contains(Vec2::new(x, y))
+            && canvas.contains(Vec2::new(x + w, y + h)))
+        {
+            bail!("hitbox must be inside the canvas");
+        }
+
+        let mut names = HashMap::with_capacity(self.parts.len());
+        for (index, part) in self.parts.iter().enumerate() {
+            if names.insert(part.name.as_str(), index).is_some() {
+                bail!("duplicate part '{}'", part.name);
+            }
+            if matches!(&part.image, Image::Variants(variants) if variants.is_empty()) {
+                bail!("part '{}' has no image variants", part.name);
+            }
+        }
+
+        for (pose, entries) in &self.poses {
+            for (part, entry) in entries {
+                let Some(&index) = names.get(part.as_str()) else {
+                    bail!("pose '{pose}' refers to unknown part '{part}'");
+                };
+                if let Some(variant) = &entry.variant {
+                    if !matches!(&self.parts[index].image, Image::Variants(variants) if variants.contains_key(variant))
+                    {
+                        bail!(
+                            "pose '{pose}' refers to unknown variant '{variant}' for part '{part}'"
+                        );
+                    }
+                }
+            }
+        }
+
+        for part in &self.parts {
+            let parent = match part.parent.as_deref() {
+                Some(name) => {
+                    let Some(&index) = names.get(name) else {
+                        bail!("part '{}' has unknown parent '{name}'", part.name);
+                    };
+                    Some(index)
+                }
+                None => None,
+            };
+            self.parents.push(parent);
+        }
+
+        let mut seen = vec![None; self.parts.len()];
+        let mut path = Vec::new();
+        for start in 0..self.parts.len() {
+            let mut next = Some(start);
+            while let Some(index) = next {
+                match seen[index] {
+                    Some(owner) if owner == start => {
+                        bail!("parent cycle at part '{}'", self.parts[index].name);
+                    }
+                    Some(_) => break,
+                    None => {
+                        seen[index] = Some(start);
+                        path.push(index);
+                        next = self.parents[index];
+                    }
+                }
+            }
+            self.order.extend(path.drain(..).rev());
+        }
+        Ok(())
+    }
+
+    pub fn resolve(&self, pose: &PoseState, facing: Facing) -> Vec<DrawPart<'_>> {
+        let neutral = PartPose::default();
+        let mut transforms = vec![Affine2::IDENTITY; self.parts.len()];
+        let mut draws = Vec::with_capacity(self.parts.len());
+        let mirror = Affine2::from_scale_angle_translation(
+            Vec2::new(-1.0, 1.0),
+            0.0,
+            Vec2::new(2.0 * self.origin[0], 0.0),
+        );
+
+        for &index in &self.order {
+            let part = &self.parts[index];
+            let entry = pose.get(&part.name).unwrap_or(&neutral);
+            let pivot = Vec2::from_array(part.pivot);
+            let attach = Vec2::from_array(part.attach) + Vec2::from_array(entry.offset);
+            let local = Affine2::from_scale_angle_translation(
+                Vec2::splat(entry.scale),
+                (part.rot + entry.rot).to_radians(),
+                attach,
+            ) * Affine2::from_translation(-pivot);
+
+            // A root's attachment is in canvas coordinates.
+            let right = self.parents[index].map_or(local, |parent| transforms[parent] * local);
+            transforms[index] = right;
+            let transform = match facing {
+                Facing::Right => right,
+                Facing::Left if part.flip_with_facing => mirror * right,
+                Facing::Left => {
+                    let anchor = right.transform_point2(pivot);
+                    Affine2 {
+                        translation: right.translation + (mirror.transform_point2(anchor) - anchor),
+                        ..right
+                    }
+                }
+            };
+
+            let (variant, image) = match &part.image {
+                Image::File(file) => (None, file.as_str()),
+                Image::Variants(variants) => {
+                    let (name, file) = entry
+                        .variant
+                        .as_ref()
+                        .and_then(|name| variants.get_key_value(name))
+                        .or_else(|| variants.get_key_value("default"))
+                        .or_else(|| variants.get_key_value("open"))
+                        .or_else(|| variants.first_key_value())
+                        .expect("validated image variants");
+                    (Some(name.as_str()), file.as_str())
+                }
+            };
+
+            draws.push((
+                index,
+                DrawPart {
+                    part,
+                    transform,
+                    image,
+                    variant,
+                },
+            ));
+        }
+
+        draws.sort_unstable_by_key(|(index, draw)| (draw.part.z, *index));
+        draws.into_iter().map(|(_, draw)| draw).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const RIG: &str = r#"
+        name = "test"
+        canvas = [32, 24]
+        origin = [16, 22]
+        scale = 1
+        filter = "nearest"
+        hitbox = [0, 0, 32, 24]
+
+        [[parts]]
+        name = "leaf"
+        parent = "joint"
+        image = "leaf.png"
+        pivot = [0, 0]
+        attach = [2, 1]
+        z = 0
+
+        [[parts]]
+        name = "joint"
+        parent = "root"
+        image = { open = "open.png", closed = "closed.png" }
+        pivot = [1, 0]
+        attach = [3, 1]
+        z = 1
+        flip_with_facing = false
+
+        [[parts]]
+        name = "root"
+        image = "root.png"
+        pivot = [1, 1]
+        attach = [10, 10]
+        z = -1
+        rot = 90
+
+        [poses.bent.joint]
+        rot = -90
+        offset = [1, 0]
+        scale = 2
+        variant = "closed"
+
+        [modes]
+        sit = "bent"
+
+        [drives.tail]
+        rate = 2
+    "#;
+
+    #[test]
+    fn chain_and_facing() {
+        let rig = Rig::from_toml(RIG).expect("valid rig");
+        let pose = &rig.poses["bent"];
+        for (facing, expected) in [
+            (Facing::Right, [[10.0, 10.0], [14.0, 15.0], [12.0, 13.0]]),
+            (Facing::Left, [[22.0, 10.0], [18.0, 15.0], [24.0, 13.0]]),
+        ] {
+            let draws = rig.resolve(pose, facing);
+            let names: Vec<_> = draws.iter().map(|draw| draw.part.name.as_str()).collect();
+            assert_eq!(names, ["root", "leaf", "joint"]);
+            let points = [Vec2::ONE, Vec2::X, Vec2::new(2.0, 0.0)];
+            for ((draw, point), expected) in draws.iter().zip(points).zip(expected) {
+                let actual = draw.transform.transform_point2(point);
+                assert!(
+                    actual.abs_diff_eq(Vec2::from_array(expected), 0.0001),
+                    "{} mapped {point} to {actual}, expected {expected:?}",
+                    draw.part.name
+                );
+            }
+        }
+        assert_eq!(rig.modes["walk"], "walk");
+        assert_eq!(rig.modes["sit"], "bent");
+        assert_eq!(rig.drives["tail"]["rate"].as_integer(), Some(2));
+    }
+
+    #[test]
+    fn image_variants() {
+        let rig = Rig::from_toml(RIG).expect("valid rig");
+        let mut pose = PoseState::new();
+        for (requested, variant, file) in [
+            (None, "open", "open.png"),
+            (Some("closed"), "closed", "closed.png"),
+            (Some("missing"), "open", "open.png"),
+        ] {
+            pose.insert(
+                "joint".to_owned(),
+                PartPose {
+                    variant: requested.map(str::to_owned),
+                    ..PartPose::default()
+                },
+            );
+            let draws = rig.resolve(&pose, Facing::Right);
+            assert_eq!((draws[2].variant, draws[2].image), (Some(variant), file));
+            assert_eq!((draws[0].variant, draws[0].image), (None, "root.png"));
+        }
+    }
+
+    #[test]
+    fn invalid_rigs() {
+        for (from, to, expected) in [
+            (
+                "name = \"root\"",
+                "name = \"root\"\nparent = \"leaf\"",
+                "parent cycle",
+            ),
+            (
+                "parent = \"root\"",
+                "parent = \"missing\"",
+                "unknown parent 'missing'",
+            ),
+            (
+                "name = \"leaf\"",
+                "name = \"joint\"",
+                "duplicate part 'joint'",
+            ),
+            (
+                "poses.bent.joint",
+                "poses.bent.missing",
+                "unknown part 'missing'",
+            ),
+            (
+                "variant = \"closed\"",
+                "variant = \"missing\"",
+                "unknown variant 'missing'",
+            ),
+            (
+                "hitbox = [0, 0, 32, 24]",
+                "hitbox = [0, 0, 33, 24]",
+                "hitbox must be inside",
+            ),
+        ] {
+            let error = Rig::from_toml(&RIG.replacen(from, to, 1))
+                .err()
+                .expect("invalid rig");
+            assert!(error.to_string().contains(expected), "{error}");
+        }
+    }
+}
