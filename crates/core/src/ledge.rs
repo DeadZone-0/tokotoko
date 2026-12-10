@@ -5,6 +5,7 @@ use crate::geom::{Output, Surface};
 #[derive(Debug, PartialEq)]
 pub struct Ledge {
     pub surface: Option<u64>,
+    pub origin_x: f32,
     pub x0: f32,
     pub x1: f32,
     pub y: f32,
@@ -40,6 +41,7 @@ pub fn ledges(surfaces: &[Surface], outputs: &[Output], min_width: f32) -> Vec<L
             {
                 result.push(Ledge {
                     surface: Some(surface.id),
+                    origin_x: rect.x,
                     x0,
                     x1,
                     y,
@@ -60,6 +62,7 @@ pub fn ledges(surfaces: &[Surface], outputs: &[Output], min_width: f32) -> Vec<L
 
     result.extend(outputs.iter().map(|output| Ledge {
         surface: None,
+        origin_x: output.work.x,
         x0: output.work.x,
         x1: output.work.right(),
         y: output.work.bottom(),

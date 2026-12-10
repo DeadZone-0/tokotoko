@@ -3,3 +3,12 @@ name = "tokotoko-sandbox"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+
+[dependencies]
+anyhow = "1"
+glam = "0.34"
+softbuffer = { version = "0.4", default-features = false, features = ["wayland", "wayland-dlopen", "x11", "x11-dlopen"] }
+tiny-skia = "0.12"
+tokotoko-core = { path = "../core" }
+tokotoko-render = { path = "../render" }
+winit = { version = "0.30", default-features = false, features = ["rwh_06", "wayland", "wayland-dlopen", "wayland-csd-adwaita", "x11"] }

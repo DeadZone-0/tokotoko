@@ -161,6 +161,10 @@ impl Default for Animator {
 }
 
 impl Animator {
+    pub fn pose(&self) -> &PoseState {
+        &self.pose
+    }
+
     pub fn update(
         &mut self,
         dt: f32,

@@ -96,6 +96,7 @@ impl Default for PartPose {
     }
 }
 
+#[derive(Clone, Copy)]
 pub enum Facing {
     Right,
     Left,
