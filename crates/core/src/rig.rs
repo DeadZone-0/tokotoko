@@ -4,7 +4,7 @@ use anyhow::{bail, Result};
 use glam::{Affine2, Vec2};
 use serde::Deserialize;
 
-use crate::geom::Rect;
+use crate::{anim::Drive, geom::Rect};
 
 #[derive(Deserialize)]
 #[serde(remote = "Self")]
@@ -22,7 +22,7 @@ pub struct Rig {
     #[serde(default)]
     pub modes: BTreeMap<String, String>,
     #[serde(default)]
-    pub drives: toml::Table,
+    pub drives: BTreeMap<String, Drive>,
     #[serde(skip)]
     parents: Vec<Option<usize>>,
     #[serde(skip)]
@@ -58,14 +58,28 @@ pub enum Image {
 }
 
 pub type Pose = BTreeMap<String, PartPose>;
-pub type PoseState = Pose;
+pub struct PoseState {
+    pub parts: Pose,
+    pub squash: Vec2,
+}
 
-#[derive(Deserialize)]
+impl Default for PoseState {
+    fn default() -> Self {
+        Self {
+            parts: Pose::new(),
+            squash: Vec2::ONE,
+        }
+    }
+}
+
+#[derive(Clone, Deserialize)]
 #[serde(default)]
 pub struct PartPose {
     pub rot: f32,
     pub offset: [f32; 2],
     pub scale: f32,
+    pub scale_x: f32,
+    pub scale_y: f32,
     pub variant: Option<String>,
 }
 
@@ -75,6 +89,8 @@ impl Default for PartPose {
             rot: 0.0,
             offset: [0.0, 0.0],
             scale: 1.0,
+            scale_x: 1.0,
+            scale_y: 1.0,
             variant: None,
         }
     }
@@ -155,6 +171,12 @@ impl Rig {
             }
         }
 
+        for (name, drive) in &self.drives {
+            if !names.contains_key(drive.part.as_str()) {
+                bail!("drive '{name}' refers to unknown part '{}'", drive.part);
+            }
+        }
+
         for part in &self.parts {
             let parent = match part.parent.as_deref() {
                 Some(name) => {
@@ -200,13 +222,17 @@ impl Rig {
             Vec2::new(2.0 * self.origin[0], 0.0),
         );
 
+        let origin = Vec2::from_array(self.origin);
+        let squash =
+            Affine2::from_scale_angle_translation(pose.squash, 0.0, origin - pose.squash * origin);
+
         for &index in &self.order {
             let part = &self.parts[index];
-            let entry = pose.get(&part.name).unwrap_or(&neutral);
+            let entry = pose.parts.get(&part.name).unwrap_or(&neutral);
             let pivot = Vec2::from_array(part.pivot);
             let attach = Vec2::from_array(part.attach) + Vec2::from_array(entry.offset);
             let local = Affine2::from_scale_angle_translation(
-                Vec2::splat(entry.scale),
+                entry.scale * Vec2::new(entry.scale_x, entry.scale_y),
                 (part.rot + entry.rot).to_radians(),
                 attach,
             ) * Affine2::from_translation(-pivot);
@@ -245,7 +271,7 @@ impl Rig {
                 index,
                 DrawPart {
                     part,
-                    transform,
+                    transform: squash * transform,
                     image,
                     variant,
                 },
@@ -302,20 +328,20 @@ mod tests {
 
         [modes]
         sit = "bent"
-
-        [drives.tail]
-        rate = 2
     "#;
 
     #[test]
     fn chain_and_facing() {
         let rig = Rig::from_toml(RIG).expect("valid rig");
-        let pose = &rig.poses["bent"];
+        let pose = PoseState {
+            parts: rig.poses["bent"].clone(),
+            ..PoseState::default()
+        };
         for (facing, expected) in [
             (Facing::Right, [[10.0, 10.0], [14.0, 15.0], [12.0, 13.0]]),
             (Facing::Left, [[22.0, 10.0], [18.0, 15.0], [24.0, 13.0]]),
         ] {
-            let draws = rig.resolve(pose, facing);
+            let draws = rig.resolve(&pose, facing);
             let names: Vec<_> = draws.iter().map(|draw| draw.part.name.as_str()).collect();
             assert_eq!(names, ["root", "leaf", "joint"]);
             let points = [Vec2::ONE, Vec2::X, Vec2::new(2.0, 0.0)];
@@ -330,19 +356,18 @@ mod tests {
         }
         assert_eq!(rig.modes["walk"], "walk");
         assert_eq!(rig.modes["sit"], "bent");
-        assert_eq!(rig.drives["tail"]["rate"].as_integer(), Some(2));
     }
 
     #[test]
     fn image_variants() {
         let rig = Rig::from_toml(RIG).expect("valid rig");
-        let mut pose = PoseState::new();
+        let mut pose = PoseState::default();
         for (requested, variant, file) in [
             (None, "open", "open.png"),
             (Some("closed"), "closed", "closed.png"),
             (Some("missing"), "open", "open.png"),
         ] {
-            pose.insert(
+            pose.parts.insert(
                 "joint".to_owned(),
                 PartPose {
                     variant: requested.map(str::to_owned),
