@@ -3,3 +3,8 @@ name = "tokotoko-render"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+
+[dependencies]
+anyhow = "1"
+tiny-skia = "0.12"
+tokotoko-core = { version = "0.1.0", path = "../core" }

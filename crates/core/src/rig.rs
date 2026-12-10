@@ -212,6 +212,10 @@ impl Rig {
         Ok(())
     }
 
+    pub fn parts(&self) -> &[Part] {
+        &self.parts
+    }
+
     pub fn resolve(&self, pose: &PoseState, facing: Facing) -> Vec<DrawPart<'_>> {
         let neutral = PartPose::default();
         let mut transforms = vec![Affine2::IDENTITY; self.parts.len()];

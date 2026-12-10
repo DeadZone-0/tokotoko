@@ -1,0 +1,108 @@
+name = "blob"
+canvas = [96, 96]
+origin = [48, 86]
+scale = 1
+filter = "nearest"
+hitbox = [23, 28, 54, 58]
+
+parts = [
+    { name = "body", image = "body.png", pivot = [24, 19], attach = [48, 65], z = 2 },
+    { name = "head", parent = "body", image = "head.png", pivot = [20, 23], attach = [27, 9], z = 4 },
+    { name = "ear_far", parent = "head", image = "ear.png", pivot = [7, 19], attach = [11, 10], z = 3, rot = -18 },
+    { name = "ear_near", parent = "head", image = "ear.png", pivot = [7, 19], attach = [30, 10], z = 3, rot = 12 },
+    { name = "tail", parent = "body", image = "tail.png", pivot = [19, 7], attach = [8, 25], z = 0, rot = 24 },
+    { name = "tail_tip", parent = "tail", image = "tail_tip.png", pivot = [12, 6], attach = [5, 7], z = 0, rot = 27 },
+    { name = "foot_far", parent = "body", image = "foot.png", pivot = [7, 5], attach = [16, 34], z = 1 },
+    { name = "foot_near", parent = "body", image = "foot.png", pivot = [7, 5], attach = [34, 34], z = 1 },
+    { name = "eyes", parent = "head", image = { open = "eyes_open.png", closed = "eyes_closed.png", happy = "eyes_happy.png" }, pivot = [0, 0], attach = [14, 15], z = 5 },
+]
+
+[poses.idle]
+eyes = { variant = "open" }
+
+[poses.walk]
+body = { rot = 5 }
+eyes = { variant = "happy" }
+foot_far = { offset = [-4, -2], rot = -13 }
+foot_near = { offset = [5, 0], rot = 8 }
+
+[poses.run]
+body = { rot = 12, offset = [1, -4] }
+head = { rot = -4 }
+foot_far = { offset = [-9, -3], rot = -22 }
+foot_near = { offset = [8, -3], rot = 18 }
+ear_near = { rot = -28 }
+tail_tip = { rot = -14 }
+eyes = { variant = "happy" }
+
+[poses.sit]
+body = { offset = [-2, 4], scale_y = 0.88 }
+head = { rot = -9 }
+foot_near = { offset = [4, -1] }
+eyes = { variant = "happy" }
+
+[poses.sleep]
+body = { offset = [1, 10], scale_x = 1.08, scale_y = 0.68 }
+head = { offset = [6, 8], rot = 16 }
+ear_far = { rot = -32 }
+ear_near = { rot = 16 }
+tail = { rot = -40 }
+eyes = { variant = "closed" }
+
+[poses.fall]
+body = { rot = -12, offset = [1, -6], scale_y = 1.08 }
+ear_far = { rot = -25 }
+tail = { rot = 46 }
+foot_far = { offset = [-6, -3], rot = 21 }
+foot_near = { offset = [4, 0], rot = -24 }
+
+[poses.held]
+body = { offset = [0, -9], rot = 9 }
+head = { rot = -15 }
+tail = { rot = -55 }
+foot_far = { offset = [1, 4], rot = -25 }
+foot_near = { offset = [-1, 4], rot = 22 }
+eyes = { variant = "closed" }
+
+[poses.startled]
+body = { offset = [-2, -7], rot = -8 }
+head = { offset = [0, -5] }
+ear_far = { rot = 12 }
+ear_near = { rot = -10 }
+tail = { rot = 26 }
+foot_near = { offset = [6, -1], rot = -15 }
+
+[poses.curious]
+head = { offset = [6, -2], rot = 16 }
+ear_far = { rot = -15 }
+ear_near = { rot = 24 }
+tail_tip = { rot = 30 }
+
+[poses.landing]
+body = { offset = [0, 8], scale_x = 1.21, scale_y = 0.7 }
+head = { rot = 8, offset = [1, 2] }
+ear_far = { rot = -34 }
+ear_near = { rot = 29 }
+tail = { rot = -15 }
+eyes = { variant = "closed" }
+
+[drives.walk_bob]
+part = "body"
+channel = "offset_y"
+kind = "sine"
+params = { freq = 4, amp = 1.5, phase = 0 }
+active_in = ["walk", "run"]
+
+[drives.tail_follow]
+part = "tail"
+channel = "rot"
+kind = "follow"
+params = { gain = -0.22, stiffness = 125, damping = 18 }
+active_in = ["walk", "run", "fall", "held"]
+
+[drives.ear_follow]
+part = "ear_near"
+channel = "rot"
+kind = "follow"
+params = { gain = -0.15, stiffness = 160, damping = 19 }
+active_in = ["walk", "run", "fall", "held"]
