@@ -8,12 +8,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{anyhow, ensure, Context, Result};
 use glam::Vec2;
 use scene::{draw_scene, step_simulation, Scene, MODES, STEP};
 use tiny_skia::Pixmap;
 use tokotoko_core::{
     anim::{Animator, Kinematics},
+    config::Config,
     rig::Rig,
 };
 use tokotoko_render::{Atlas, Renderer};
@@ -27,7 +28,6 @@ use winit::{
 };
 
 const SIZE: Vec2 = Vec2::new(960.0, 640.0);
-const DRAW: Duration = Duration::from_nanos(16_666_667);
 
 struct Display {
     window: Rc<Window>,
@@ -40,26 +40,31 @@ struct Sandbox {
     rig: Rig,
     renderer: Renderer,
     scene: Scene,
+    config: Config,
+    draw_interval: Duration,
     next_step: Instant,
     next_draw: Instant,
     error: Option<anyhow::Error>,
 }
 
 fn main() -> Result<()> {
-    let path = std::env::args_os()
-        .nth(1)
-        .map_or_else(|| PathBuf::from("pets/blob"), PathBuf::from);
+    let (path, config) = read_config()?;
     let rig_path = path.join("rig.toml");
     let input =
         fs::read_to_string(&rig_path).with_context(|| format!("read {}", rig_path.display()))?;
-    let rig = Rig::from_toml(&input).with_context(|| format!("parse {}", rig_path.display()))?;
+    let mut rig =
+        Rig::from_toml(&input).with_context(|| format!("parse {}", rig_path.display()))?;
+    rig.scale *= config.scale;
     let renderer = Renderer::new(&rig, Atlas::load(&rig, &path)?)?;
     let now = Instant::now();
     let mut sandbox = Sandbox {
         display: None,
         rig,
         renderer,
-        scene: Scene::new(SIZE),
+        scene: Scene::new(SIZE, &config),
+        draw_interval: Duration::from_secs_f64(1.0 / f64::from(config.fps_limit))
+            .max(Duration::from_nanos(1)),
+        config,
         next_step: now,
         next_draw: now,
         error: None,
@@ -69,6 +74,28 @@ fn main() -> Result<()> {
         return Err(error);
     }
     Ok(())
+}
+
+fn read_config() -> Result<(PathBuf, Config)> {
+    let mut args = std::env::args_os().skip(1);
+    let mut pack = None;
+    let mut config = None;
+    while let Some(arg) = args.next() {
+        if arg == "--config" {
+            ensure!(config.is_none(), "only one config path is supported");
+            let path = PathBuf::from(args.next().context("missing path after --config")?);
+            let input =
+                fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?;
+            config = Some(
+                Config::from_toml(&input).with_context(|| format!("parse {}", path.display()))?,
+            );
+        } else {
+            ensure!(pack.is_none(), "only one pet pack path is supported");
+            pack = Some(PathBuf::from(arg));
+        }
+    }
+    let config = config.unwrap_or_default();
+    Ok((pack.unwrap_or_else(|| config.pet_path.clone()), config))
 }
 
 impl Display {
@@ -145,6 +172,11 @@ impl Sandbox {
         let PhysicalKey::Code(key) = key else { return };
         let pressed = state.is_pressed();
         match key {
+            KeyCode::ArrowLeft | KeyCode::ArrowRight | KeyCode::ArrowDown | KeyCode::ArrowUp
+                if !self.scene.manual =>
+            {
+                return
+            }
             KeyCode::ArrowLeft => self.scene.left = pressed,
             KeyCode::ArrowRight => self.scene.right = pressed,
             KeyCode::ArrowDown => self.scene.run = pressed,
@@ -176,8 +208,28 @@ impl Sandbox {
                 self.scene.debug = !self.scene.debug;
                 return;
             }
+            KeyCode::KeyM => {
+                self.scene.manual = !self.scene.manual;
+                self.scene.left = false;
+                self.scene.right = false;
+                self.scene.run = false;
+                self.scene.jump = false;
+                self.scene.mode = None;
+                if let Some(display) = &self.display {
+                    let title = if self.scene.manual {
+                        "tokotoko sandbox (manual)"
+                    } else {
+                        "tokotoko sandbox"
+                    };
+                    display.window.set_title(title);
+                }
+                return;
+            }
             KeyCode::KeyR => {
-                self.scene = Scene::new(self.scene.size);
+                self.scene = Scene::new(self.scene.size, &self.config);
+                if let Some(display) = &self.display {
+                    display.window.set_title("tokotoko sandbox");
+                }
                 return;
             }
             _ => return,
@@ -204,7 +256,7 @@ impl ApplicationHandler for Sandbox {
                     .inner_size()
                     .to_logical::<f32>(display.window.scale_factor());
                 if size.width > 0.0 && size.height > 0.0 {
-                    self.scene = Scene::new(Vec2::new(size.width, size.height));
+                    self.scene = Scene::new(Vec2::new(size.width, size.height), &self.config);
                 }
                 self.display = Some(display);
                 self.next_step = Instant::now();
@@ -281,9 +333,9 @@ impl ApplicationHandler for Sandbox {
         }
         if self.next_draw <= now {
             display.window.request_redraw();
-            self.next_draw += DRAW;
+            self.next_draw += self.draw_interval;
             if self.next_draw <= now {
-                self.next_draw = now + DRAW;
+                self.next_draw = now + self.draw_interval;
             }
         }
         let wake = if self.scene.paused {

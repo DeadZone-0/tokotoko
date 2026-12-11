@@ -7,7 +7,7 @@ use crate::{geom::Output, ledge::Ledge, rig::Facing};
 
 const THROW_WINDOW: f64 = 0.1;
 
-#[derive(Deserialize)]
+#[derive(Clone, Copy, Deserialize)]
 #[serde(default)]
 pub struct Tuning {
     pub gravity: f32,
@@ -138,32 +138,10 @@ impl Pet {
             return events;
         }
 
-        if let Ground::Ledge { surface, rel_x } = self.ground {
-            let support = ledges.iter().filter(|ledge| ledge.surface == surface);
-            let distance = |ledge: &Ledge| {
-                let x = if surface.is_some() {
-                    ledge.origin_x + rel_x
-                } else {
-                    self.pos.x
-                };
-                (x - x.clamp(ledge.x0, ledge.x1)).abs()
-            };
-            let current = support
-                .filter(|ledge| distance(ledge) <= self.tuning.edge_margin)
-                .min_by(|a, b| {
-                    distance(a).total_cmp(&distance(b)).then_with(|| {
-                        (a.y - self.pos.y)
-                            .abs()
-                            .total_cmp(&(b.y - self.pos.y).abs())
-                    })
-                });
-            if let Some(ledge) = current {
-                let x = if surface.is_some() {
-                    ledge.origin_x + rel_x
-                } else {
-                    self.pos.x
-                };
-                self.pos = Vec2::new(x.clamp(ledge.x0, ledge.x1), ledge.y);
+        if matches!(self.ground, Ground::Ledge { .. }) {
+            if let Some((ledge, pos)) = self.support(ledges) {
+                let surface = ledge.surface;
+                self.pos = pos;
                 if let Some(jump) = intent.jump {
                     self.vel = jump;
                 } else {
@@ -266,6 +244,33 @@ impl Pet {
             events.push(PetEvent::HitWall);
         }
         events
+    }
+
+    pub(crate) fn support<'a>(&self, ledges: &'a [Ledge]) -> Option<(&'a Ledge, Vec2)> {
+        let Ground::Ledge { surface, rel_x } = self.ground else {
+            return None;
+        };
+        ledges
+            .iter()
+            .filter(|ledge| ledge.surface == surface)
+            .filter_map(|ledge| {
+                let x = if surface.is_some() {
+                    ledge.origin_x + rel_x
+                } else {
+                    self.pos.x
+                };
+                let bounded = x.clamp(ledge.x0, ledge.x1);
+                let distance = (x - bounded).abs();
+                (distance <= self.tuning.edge_margin).then_some((ledge, bounded, distance))
+            })
+            .min_by(|(a, _, da), (b, _, db)| {
+                da.total_cmp(db).then_with(|| {
+                    (a.y - self.pos.y)
+                        .abs()
+                        .total_cmp(&(b.y - self.pos.y).abs())
+                })
+            })
+            .map(|(ledge, x, _)| (ledge, Vec2::new(x, ledge.y)))
     }
 
     fn turn(&mut self) {

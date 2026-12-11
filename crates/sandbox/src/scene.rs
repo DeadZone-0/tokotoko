@@ -4,6 +4,8 @@ use glam::Vec2;
 use tiny_skia::{Color, Paint, Pixmap, PixmapPaint, Transform};
 use tokotoko_core::{
     anim::{Animator, Kinematics},
+    brain::{Brain, Mode},
+    config::Config,
     geom::{Output, Rect, Surface},
     ledge::{ledges, Ledge},
     pet::{Ground, Intent, Pet, PetEvent},
@@ -24,6 +26,10 @@ pub(crate) struct Scene {
     pub right: bool,
     pub run: bool,
     pub jump: bool,
+    pub manual: bool,
+    floor: bool,
+    brain: Brain,
+    events: Vec<PetEvent>,
     landing: f32,
     pub debug: bool,
     pub paused: bool,
@@ -37,7 +43,7 @@ enum Grab {
 }
 
 impl Scene {
-    pub(crate) fn new(size: Vec2) -> Self {
+    pub(crate) fn new(size: Vec2, config: &Config) -> Self {
         let windows = [
             [0.08, 0.20, 0.34, 0.38],
             [0.32, 0.32, 0.31, 0.33],
@@ -58,6 +64,7 @@ impl Scene {
             surface: Some(windows[0].id),
             rel_x: first.w * 0.5,
         };
+        pet.tuning = config.tuning;
         Self {
             size,
             windows,
@@ -68,6 +75,10 @@ impl Scene {
             right: false,
             run: false,
             jump: false,
+            manual: false,
+            floor: config.floor,
+            brain: Brain::new(0, config.behaviour),
+            events: Vec::new(),
             landing: 0.0,
             debug: false,
             paused: false,
@@ -141,60 +152,74 @@ pub(crate) fn step_simulation(scene: &mut Scene, rig: &Rig, next_step: &mut Inst
     if *next_step > now {
         return;
     }
-    let (output, ledges) = build_world(scene.size, &scene.windows);
+    let (output, ledges) = build_world(scene.size, &scene.windows, scene.floor);
     let dt = STEP.as_secs_f32();
     *next_step = (*next_step).max(now - 11 * STEP);
     while *next_step <= now {
-        let walk = i8::from(scene.right) - i8::from(scene.left);
-        let speed = if scene.run {
-            scene.pet.tuning.run_speed
+        let (intent, mode) = if scene.manual {
+            (manual_intent(scene), Mode::Idle)
         } else {
-            scene.pet.tuning.walk_speed
+            scene
+                .brain
+                .decide(dt, &mut scene.pet, &ledges, scene.cursor, &scene.events)
         };
-        let jump =
-            std::mem::take(&mut scene.jump).then(|| Vec2::new(f32::from(walk) * speed, -480.0));
-        let intent = Intent {
-            walk,
-            run: scene.run,
-            jump,
-        };
-        let mut motion = Kinematics::default();
-        for event in scene
+        scene.events = scene
             .pet
-            .step(dt, &ledges, std::slice::from_ref(&output), intent)
-        {
-            match event {
-                PetEvent::Landed { impact } => {
-                    motion.landing_speed = impact;
-                    scene.landing = 0.18;
-                }
-                PetEvent::AtEdge { dir } => {
-                    scene.pet.ground = Ground::Air;
-                    scene.pet.vel.x = f32::from(dir) * speed;
-                }
-                PetEvent::HitWall => {}
+            .step(dt, &ledges, std::slice::from_ref(&output), intent);
+
+        let mut motion = Kinematics {
+            velocity: scene.pet.vel,
+            ..Kinematics::default()
+        };
+        for event in &scene.events {
+            if let PetEvent::Landed { impact } = *event {
+                motion.landing_speed = impact;
+                scene.landing = 0.18;
             }
         }
-        motion.velocity = scene.pet.vel;
-        if scene.pet.ground == Ground::Air {
-            motion.vertical_acceleration = scene.pet.tuning.gravity;
-            scene.landing = 0.0;
-        }
-        let mode = scene.mode.map_or_else(
-            || match scene.pet.ground {
-                Ground::Held => "held",
-                Ground::Air => "fall",
-                Ground::Ledge { .. } if scene.landing > 0.0 => "landing",
-                Ground::Ledge { .. } if scene.pet.vel.x == 0.0 => "idle",
-                Ground::Ledge { .. } if scene.run => "run",
-                Ground::Ledge { .. } => "walk",
-            },
-            |index| MODES[index],
-        );
-
-        scene.animator.update(dt, rig, mode, &motion);
+        let mode = match scene.pet.ground {
+            Ground::Held => Mode::Held,
+            Ground::Air => {
+                motion.vertical_acceleration = scene.pet.tuning.gravity;
+                scene.landing = 0.0;
+                if mode == Mode::Startled {
+                    mode
+                } else {
+                    Mode::Fall
+                }
+            }
+            Ground::Ledge { .. } if !scene.manual => mode,
+            Ground::Ledge { .. } if scene.landing > 0.0 => Mode::Landing,
+            Ground::Ledge { .. } if scene.pet.vel.x == 0.0 => Mode::Idle,
+            Ground::Ledge { .. } if scene.run => Mode::Run,
+            Ground::Ledge { .. } => Mode::Walk,
+        };
+        let pose = scene.mode.map_or(mode.as_str(), |index| MODES[index]);
+        scene.animator.update(dt, rig, pose, &motion);
         scene.landing = (scene.landing - dt).max(0.0);
         *next_step += STEP;
+    }
+}
+
+fn manual_intent(scene: &mut Scene) -> Intent {
+    let walk = i8::from(scene.right) - i8::from(scene.left);
+    let speed = if scene.run {
+        scene.pet.tuning.run_speed
+    } else {
+        scene.pet.tuning.walk_speed
+    };
+    let speed = speed * f32::from(walk);
+    let jump = if std::mem::take(&mut scene.jump) {
+        Some(Vec2::new(speed, -480.0))
+    } else if scene.events.contains(&PetEvent::AtEdge { dir: walk }) {
+        Some(Vec2::new(speed, 0.0))
+    } else {
+        None
+    };
+    Intent {
+        walk,
+        run: scene.run,
+        jump,
     }
 }
 
@@ -214,13 +239,16 @@ fn pet_bounds(pet: &Pet, rig: &Rig, pose: &PoseState) -> Rect {
     )
 }
 
-fn build_world(size: Vec2, surfaces: &[Surface]) -> (Output, Vec<Ledge>) {
+fn build_world(size: Vec2, surfaces: &[Surface], floor: bool) -> (Output, Vec<Ledge>) {
     let output = Output {
         id: 1,
         rect: Rect::new(0.0, 0.0, size.x, size.y),
         work: Rect::new(0.0, 0.0, size.x, (size.y - 36.0).max(0.0)),
     };
-    let ledges = ledges(surfaces, std::slice::from_ref(&output), 1.0);
+    let mut ledges = ledges(surfaces, std::slice::from_ref(&output), 1.0);
+    if !floor {
+        ledges.retain(|ledge| ledge.surface.is_some());
+    }
     (output, ledges)
 }
 
@@ -232,15 +260,17 @@ pub(crate) fn draw_scene(
     renderer: &mut Renderer,
     scale: f32,
 ) {
-    let (output, ledges) = build_world(scene.size, &scene.windows);
+    let (output, ledges) = build_world(scene.size, &scene.windows, scene.floor);
     let floor = output.work.bottom();
     frame.fill(Color::from_rgba8(235, 239, 242, 255));
-    fill(
-        frame,
-        Rect::new(0.0, floor, scene.size.x, 1.0),
-        [103, 122, 136],
-        scale,
-    );
+    if scene.floor {
+        fill(
+            frame,
+            Rect::new(0.0, floor, scene.size.x, 1.0),
+            [103, 122, 136],
+            scale,
+        );
+    }
 
     let colors = [
         [207, 221, 233],
