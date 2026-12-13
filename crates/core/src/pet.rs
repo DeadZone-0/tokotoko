@@ -105,23 +105,40 @@ impl Pet {
         }
     }
 
+    pub fn held_velocity(&self, time: f64) -> Vec2 {
+        let Some(&(first, _)) = self.samples.front() else {
+            return Vec2::ZERO;
+        };
+        let start = first.max(time - THROW_WINDOW);
+        if self.ground != Ground::Held || !time.is_finite() || time <= start {
+            return Vec2::ZERO;
+        }
+        let mut before = self.samples[0];
+        for after in self
+            .samples
+            .iter()
+            .copied()
+            .skip(1)
+            .chain([(time, self.pos)])
+        {
+            if after.0 > start {
+                let fraction = ((start - before.0) / (after.0 - before.0)) as f32;
+                return (self.pos - before.1.lerp(after.1, fraction)) / (time - start) as f32;
+            }
+            before = after;
+        }
+        Vec2::ZERO
+    }
+
     pub fn release(&mut self, time: f64) {
         if self.ground != Ground::Held {
             return;
         }
-        self.sample_held(self.pos, time);
-        if let (Some(&(first, pos)), Some(&(last, end))) =
-            (self.samples.front(), self.samples.back())
-        {
-            let start = first.max(last - THROW_WINDOW);
-            let elapsed = (last - start) as f32;
-            if elapsed > 0.0 {
-                let from = self.samples.get(1).map_or(pos, |&(next, point)| {
-                    pos.lerp(point, ((start - first) / (next - first)) as f32)
-                });
-                self.vel = (end - from) / elapsed;
-            }
-        }
+        let time = self
+            .samples
+            .back()
+            .map_or(time, |sample| time.max(sample.0));
+        self.vel = self.held_velocity(time);
         self.samples.clear();
         self.ground = Ground::Air;
     }
@@ -438,6 +455,7 @@ mod tests {
             for (time, x) in [(0.0, -100.0), (0.1, 10.0), (0.2, 30.0)] {
                 pet.sample_held(Vec2::new(x, 20.0), time);
             }
+            assert!((pet.held_velocity(released).x - expected).abs() < 0.001);
             pet.release(released);
             assert!((pet.vel.x - expected).abs() < 0.001);
             assert_eq!(pet.vel.y, 0.0);

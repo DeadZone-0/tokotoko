@@ -23,14 +23,10 @@ eyes = { variant = "open" }
 [poses.walk]
 body = { rot = 5 }
 eyes = { variant = "happy" }
-foot_far = { offset = [-4, -2], rot = -13 }
-foot_near = { offset = [5, 0], rot = 8 }
 
 [poses.run]
 body = { rot = 12, offset = [1, -4] }
 head = { rot = -4 }
-foot_far = { offset = [-9, -3], rot = -22 }
-foot_near = { offset = [8, -3], rot = 18 }
 ear_near = { rot = -28 }
 tail_tip = { rot = -14 }
 eyes = { variant = "happy" }
@@ -86,12 +82,24 @@ ear_near = { rot = 29 }
 tail = { rot = -15 }
 eyes = { variant = "closed" }
 
-[drives.walk_bob]
-part = "body"
-channel = "offset_y"
-kind = "sine"
-params = { freq = 4, amp = 1.5, phase = 0 }
-active_in = ["walk", "run"]
+[drives]
+walk_foot_near_swing = { part = "foot_near", channel = "offset_x", kind = "sine", params = { freq = 2.5, amp = 5, phase = -1.570796 }, active_in = ["walk"] }
+walk_foot_near_lift = { part = "foot_near", channel = "offset_y", kind = "sine", params = { freq = 2.5, amp = -4.5, phase = 0.000000, positive_half = true }, active_in = ["walk"] }
+walk_foot_far_swing = { part = "foot_far", channel = "offset_x", kind = "sine", params = { freq = 2.5, amp = 5, phase = 1.570796 }, active_in = ["walk"] }
+walk_foot_far_lift = { part = "foot_far", channel = "offset_y", kind = "sine", params = { freq = 2.5, amp = -4.5, phase = 3.141593, positive_half = true }, active_in = ["walk"] }
+run_foot_near_swing = { part = "foot_near", channel = "offset_x", kind = "sine", params = { freq = 3.8, amp = 8, phase = -1.570796 }, active_in = ["run"] }
+run_foot_near_lift = { part = "foot_near", channel = "offset_y", kind = "sine", params = { freq = 3.8, amp = -6, phase = 0.000000, positive_half = true }, active_in = ["run"] }
+run_foot_far_swing = { part = "foot_far", channel = "offset_x", kind = "sine", params = { freq = 3.8, amp = 8, phase = 1.570796 }, active_in = ["run"] }
+run_foot_far_lift = { part = "foot_far", channel = "offset_y", kind = "sine", params = { freq = 3.8, amp = -6, phase = 3.141593, positive_half = true }, active_in = ["run"] }
+walk_bob = { part = "body", channel = "offset_y", kind = "sine", params = { freq = 5, amp = -2, phase = 0.500000, positive_half = true }, active_in = ["walk"] }
+run_bob = { part = "body", channel = "offset_y", kind = "sine", params = { freq = 7.6, amp = -3.5, phase = 0.400000, positive_half = true }, active_in = ["run"] }
+walk_waddle = { part = "body", channel = "rot", kind = "sine", params = { freq = 2.5, amp = 3.5, phase = 0.200000 }, active_in = ["walk"] }
+run_head = { part = "head", channel = "rot", kind = "sine", params = { freq = 3.8, amp = 6, phase = 1.500000 }, active_in = ["run"] }
+tail_sway = { part = "tail_tip", channel = "rot", kind = "sine", params = { freq = 1.6, amp = 12, phase = 0.200000 }, active_in = ["idle", "walk", "curious"] }
+breathing = { part = "body", channel = "scale_y", kind = "sine", params = { freq = 0.7, amp = 0.045, phase = 0.000000 }, active_in = ["idle", "sit", "sleep"] }
+curious_ear = { part = "ear_near", channel = "rot", kind = "sine", params = { freq = 3.2, amp = 9, phase = 0.000000 }, active_in = ["curious"] }
+held_dangle = { part = "foot_near", channel = "rot", kind = "sine", params = { freq = 2.5, amp = 13, phase = 0 }, active_in = ["held"] }
+fall_ear = { part = "ear_far", channel = "rot", kind = "sine", params = { freq = 5, amp = 13, phase = 0.9 }, active_in = ["fall"] }
 
 [drives.tail_follow]
 part = "tail"

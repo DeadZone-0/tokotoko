@@ -3,7 +3,10 @@ use std::{collections::BTreeMap, f32::consts::PI};
 use glam::Vec2;
 use serde::Deserialize;
 
-use crate::rig::{PartPose, Pose, PoseState, Rig};
+use crate::{
+    humanoid::HumanoidMotion,
+    rig::{PartPose, Pose, PoseState, Rig},
+};
 
 pub struct Spring {
     pub value: f32,
@@ -56,12 +59,20 @@ pub struct Wave {
     pub freq: f32,
     pub amp: f32,
     pub phase: f32,
+    #[serde(default)]
+    pub positive_half: bool,
 }
 
 impl Wave {
     pub fn sample(&self, time: f64) -> f32 {
         let angle = std::f64::consts::TAU * f64::from(self.freq) * time + f64::from(self.phase);
-        self.amp * angle.sin() as f32
+        let sample = angle.sin() as f32;
+        self.amp
+            * if self.positive_half {
+                sample.max(0.0)
+            } else {
+                sample
+            }
     }
 }
 
@@ -118,11 +129,51 @@ pub enum Channel {
 #[serde(tag = "kind", content = "params", rename_all = "snake_case")]
 pub enum DriveKind {
     Sine(Wave),
+    Keyframes(Keyframes),
     Follow {
+        #[serde(default)]
+        source: FollowSource,
         gain: f32,
         stiffness: f32,
         damping: f32,
     },
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FollowSource {
+    #[default]
+    VelocityX,
+    ForwardSpeed,
+    VelocityY,
+}
+
+#[derive(Deserialize)]
+pub struct Keyframes {
+    freq: f32,
+    #[serde(default)]
+    phase: f32,
+    values: Vec<f32>,
+}
+
+impl Keyframes {
+    pub(crate) fn is_valid(&self) -> bool {
+        self.freq.is_finite()
+            && self.freq > 0.0
+            && self.phase.is_finite()
+            && self.values.len() >= 2
+            && self.values.iter().all(|value| value.is_finite())
+    }
+
+    fn sample(&self, time: f64) -> f32 {
+        let cycle = time * f64::from(self.freq) + f64::from(self.phase) / std::f64::consts::TAU;
+        let length = self.values.len();
+        let position = cycle.rem_euclid(1.0) * length as f64;
+        let index = (position as usize).min(length - 1);
+        let start = self.values[index];
+        let end = self.values[(index + 1) % length];
+        start + (end - start) * (position - index as f64) as f32
+    }
 }
 
 #[derive(Default)]
@@ -130,6 +181,9 @@ pub struct Kinematics {
     pub velocity: Vec2,
     pub vertical_acceleration: f32,
     pub landing_speed: f32,
+    pub pointer_from_feet: Option<Vec2>,
+    pub facing_left: bool,
+    pub experimental_humanoid: bool,
 }
 
 pub struct Animator {
@@ -141,7 +195,9 @@ pub struct Animator {
     elapsed: f32,
     time: f64,
     follows: BTreeMap<String, Spring>,
+    drive_weights: BTreeMap<String, f32>,
     squash: SquashStretch,
+    humanoid: HumanoidMotion,
 }
 
 impl Default for Animator {
@@ -155,7 +211,9 @@ impl Default for Animator {
             elapsed: 0.0,
             time: 0.0,
             follows: BTreeMap::new(),
+            drive_weights: BTreeMap::new(),
             squash: SquashStretch::default(),
+            humanoid: HumanoidMotion::default(),
         }
     }
 }
@@ -180,9 +238,18 @@ impl Animator {
             .and_then(|name| rig.poses.get(name))
             .unwrap_or(&neutral);
 
+        let first_update = self.mode.is_none();
         if self.mode.as_deref() != Some(mode) {
-            self.elapsed = if self.mode.is_none() {
-                self.blend_duration
+            self.elapsed = if first_update {
+                target.values().filter_map(|part| part.entry.as_ref()).fold(
+                    self.blend_duration,
+                    |elapsed, sequence| {
+                        elapsed.max(
+                            self.blend_duration.max(0.0) * 0.5
+                                + (sequence.variants.len() as f32 + 1.0) / sequence.fps,
+                        )
+                    },
+                )
             } else {
                 0.0
             };
@@ -202,14 +269,51 @@ impl Animator {
         };
         self.base = blend(&self.previous, target, t, ease);
         self.pose.parts.clone_from(&self.base);
+        if t >= 0.5 {
+            let seconds = self.elapsed - self.blend_duration.max(0.0) * 0.5;
+            for (name, entry) in target {
+                let Some(sequence) = &entry.entry else {
+                    continue;
+                };
+                let previous = self
+                    .previous
+                    .get(name)
+                    .and_then(|part| part.variant.as_ref());
+                if previous.is_some() && previous == entry.variant.as_ref() {
+                    continue;
+                }
+                if let Some(frame) = sequence.variants.get((seconds * sequence.fps) as usize) {
+                    self.pose.parts.entry(name.clone()).or_default().variant = Some(frame.clone());
+                }
+            }
+        }
 
         self.time += f64::from(dt);
+        self.follows.retain(|name, _| rig.drives.contains_key(name));
+        self.drive_weights
+            .retain(|name, _| rig.drives.contains_key(name));
+        let fade_step = if self.blend_duration > 0.0 {
+            dt / self.blend_duration
+        } else {
+            1.0
+        };
         for (name, drive) in &rig.drives {
             let active =
                 drive.active_in.is_empty() || drive.active_in.iter().any(|entry| entry == mode);
+            let weight = self
+                .drive_weights
+                .entry(name.clone())
+                .or_insert(if first_update && active { 1.0 } else { 0.0 });
+            if active {
+                *weight = (*weight + fade_step).min(1.0);
+            } else {
+                *weight = (*weight - fade_step).max(0.0);
+            }
             let value = match &drive.kind {
                 DriveKind::Sine(wave) => wave.sample(self.time),
+                DriveKind::Keyframes(frames) => frames.sample(self.time),
                 DriveKind::Follow {
+                    source,
                     gain,
                     stiffness,
                     damping,
@@ -217,8 +321,16 @@ impl Animator {
                     let spring = self.follows.entry(name.clone()).or_default();
                     spring.stiffness = *stiffness;
                     spring.damping = *damping;
-                    spring.target = if active {
-                        kinematics.velocity.x * gain
+                    let speed = match source {
+                        FollowSource::VelocityX => kinematics.velocity.x,
+                        FollowSource::ForwardSpeed if kinematics.facing_left => {
+                            -kinematics.velocity.x
+                        }
+                        FollowSource::ForwardSpeed => kinematics.velocity.x,
+                        FollowSource::VelocityY => kinematics.velocity.y,
+                    };
+                    spring.target = if active && speed.is_finite() {
+                        speed * gain
                     } else {
                         0.0
                     };
@@ -226,7 +338,7 @@ impl Animator {
                     spring.value
                 }
             };
-            if active {
+            if *weight > 0.0 {
                 let part = self.pose.parts.entry(drive.part.clone()).or_default();
                 let channel = match drive.channel {
                     Channel::Rot => &mut part.rot,
@@ -235,8 +347,13 @@ impl Animator {
                     Channel::ScaleX => &mut part.scale_x,
                     Channel::ScaleY => &mut part.scale_y,
                 };
-                *channel += value;
+                *channel += value * *weight;
             }
+        }
+
+        if kinematics.experimental_humanoid {
+            self.humanoid
+                .apply(dt, rig, mode, kinematics, &mut self.pose.parts);
         }
 
         self.pose.squash = self.squash.step(
@@ -277,6 +394,8 @@ fn blend(from: &Pose, to: &Pose, t: f32, ease: fn(f32) -> f32) -> Pose {
                     scale_x: lerp(a.scale_x, b.scale_x),
                     scale_y: lerp(a.scale_y, b.scale_y),
                     variant: variant.clone(),
+                    visible: if t < 0.5 { a.visible } else { b.visible },
+                    entry: None,
                 },
             )
         })
@@ -385,5 +504,95 @@ mod tests {
         assert_eq!(draw.transform.matrix2.x_axis.x, body.scale_x);
         let bad = RIG.replace("part = \"body\"", "part = \"missing\"");
         assert!(Rig::from_toml(&bad).is_err());
+    }
+
+    #[test]
+    fn lift_leaves_half_the_cycle_flat() {
+        let wave = Wave {
+            freq: 1.0,
+            amp: -4.0,
+            phase: 0.0,
+            positive_half: true,
+        };
+        for (time, expected) in [(0.0, 0.0), (0.25, -4.0), (0.75, 0.0)] {
+            assert_eq!(wave.sample(time), expected);
+        }
+    }
+
+    #[test]
+    fn active_drive_fades_after_mode_change() {
+        let rig = Rig::from_toml(RIG).expect("valid rig");
+        let motion = Kinematics::default();
+        let mut animator = Animator::default();
+        for (mode, dt, weight, time) in [
+            ("run", 0.25, 1.0, 0.25_f32),
+            ("idle", 0.0, 1.0, 0.25),
+            ("idle", 0.075, 0.5, 0.325),
+            ("idle", 0.075, 0.0, 0.4),
+        ] {
+            let pose = animator.update(dt, &rig, mode, &motion);
+            let actual = pose.parts["body"].offset[1];
+            let expected = weight * 2.0 * (2.0 * PI * time).sin();
+            assert!((actual - expected).abs() < 0.0001);
+        }
+    }
+
+    #[test]
+    fn keyframes_interpolate_across_loop_boundary() {
+        let frames = Keyframes {
+            freq: 1.0,
+            phase: 0.0,
+            values: vec![0.0, 10.0, 0.0, -10.0],
+        };
+        for (time, expected) in [(0.125, 5.0), (0.875, -5.0), (1.0, 0.0)] {
+            assert_eq!(frames.sample(time), expected);
+        }
+    }
+
+    #[test]
+    fn pose_entry_replaces_the_standing_parts() {
+        let input = RIG.replace("[poses.idle.body]", r#"
+            [[parts]]
+            name = "child"
+            parent = "body"
+            image = "child.png"
+            pivot = [0, 0]
+            attach = [0, 0]
+            z = 1
+
+            [[parts]]
+            name = "seat"
+            visible = false
+            image = { crouch = "crouch.png", lower = "lower.png", seated = "seated.png" }
+            pivot = [0, 0]
+            attach = [0, 0]
+            z = 2
+
+            [poses.sit]
+            body = { visible = false }
+            seat = { visible = true, variant = "seated", entry = { fps = 10, variants = ["crouch", "lower"] } }
+
+            [poses.idle.body]
+        "#);
+        let rig = Rig::from_toml(&input).expect("valid rig");
+        let motion = Kinematics::default();
+        let mut animator = Animator::default();
+        for (mode, dt, count, image) in [
+            ("idle", 0.0, 2, "body.png"),
+            ("sit", 0.04, 2, "body.png"),
+            ("sit", 0.06, 1, "crouch.png"),
+            ("sit", 0.10, 1, "lower.png"),
+            ("sit", 0.10, 1, "seated.png"),
+        ] {
+            let draws = rig.resolve(animator.update(dt, &rig, mode, &motion), Facing::Right);
+            assert_eq!(draws.len(), count);
+            assert_eq!(draws[0].image, image);
+        }
+        let mut animator = Animator::default();
+        let static_pose = animator.update(0.0, &rig, "sit", &motion);
+        assert_eq!(
+            rig.resolve(static_pose, Facing::Right)[0].image,
+            "seated.png"
+        );
     }
 }

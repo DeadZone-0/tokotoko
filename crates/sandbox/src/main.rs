@@ -1,3 +1,5 @@
+mod marks;
+mod pack;
 mod scene;
 
 use std::{
@@ -10,14 +12,13 @@ use std::{
 
 use anyhow::{anyhow, ensure, Context, Result};
 use glam::Vec2;
+use pack::Pack;
 use scene::{draw_scene, step_simulation, Scene, MODES, STEP};
 use tiny_skia::Pixmap;
 use tokotoko_core::{
     anim::{Animator, Kinematics},
     config::Config,
-    rig::Rig,
 };
-use tokotoko_render::{Atlas, Renderer};
 use winit::{
     application::ApplicationHandler,
     dpi::LogicalSize,
@@ -28,6 +29,7 @@ use winit::{
 };
 
 const SIZE: Vec2 = Vec2::new(960.0, 640.0);
+const RELOAD_INTERVAL: Duration = Duration::from_millis(500);
 
 struct Display {
     window: Rc<Window>,
@@ -37,8 +39,9 @@ struct Display {
 
 struct Sandbox {
     display: Option<Display>,
-    rig: Rig,
-    renderer: Renderer,
+    pack: Pack,
+    next_reload: Instant,
+    reload_error: Option<String>,
     scene: Scene,
     config: Config,
     draw_interval: Duration,
@@ -49,18 +52,13 @@ struct Sandbox {
 
 fn main() -> Result<()> {
     let (path, config) = read_config()?;
-    let rig_path = path.join("rig.toml");
-    let input =
-        fs::read_to_string(&rig_path).with_context(|| format!("read {}", rig_path.display()))?;
-    let mut rig =
-        Rig::from_toml(&input).with_context(|| format!("parse {}", rig_path.display()))?;
-    rig.scale *= config.scale;
-    let renderer = Renderer::new(&rig, Atlas::load(&rig, &path)?)?;
+    let pack = Pack::load(path, config.scale)?;
     let now = Instant::now();
     let mut sandbox = Sandbox {
         display: None,
-        rig,
-        renderer,
+        pack,
+        next_reload: now + RELOAD_INTERVAL,
+        reload_error: None,
         scene: Scene::new(SIZE, &config),
         draw_interval: Duration::from_secs_f64(1.0 / f64::from(config.fps_limit))
             .max(Duration::from_nanos(1)),
@@ -148,9 +146,9 @@ impl Sandbox {
         draw_scene(
             frame,
             &self.scene,
-            &self.rig,
+            &self.pack.rig,
             self.scene.animator.pose(),
-            &mut self.renderer,
+            &mut self.pack.renderer,
             scale,
         );
         let mut buffer = display
@@ -166,6 +164,35 @@ impl Sandbox {
         buffer
             .present()
             .map_err(|error| anyhow!("present frame: {error}"))
+    }
+
+    fn poll_pack(&mut self, now: Instant) {
+        if now < self.next_reload {
+            return;
+        }
+        self.next_reload = now + RELOAD_INTERVAL;
+        match self.pack.reload(self.config.scale) {
+            Ok(Some(pack)) => {
+                self.pack = pack;
+                let motion = Kinematics {
+                    velocity: self.scene.pet.vel,
+                    experimental_humanoid: self.config.experimental_humanoid,
+                    ..Kinematics::default()
+                };
+                self.scene
+                    .animator
+                    .update(0.0, &self.pack.rig, self.scene.animation_mode, &motion);
+                self.reload_error = None;
+            }
+            Ok(None) => self.reload_error = None,
+            Err(error) => {
+                let message = format!("{error:#}");
+                if self.reload_error.as_deref() != Some(&message) {
+                    eprintln!("reload failed: {message}");
+                    self.reload_error = Some(message);
+                }
+            }
+        }
     }
 
     fn key(&mut self, key: PhysicalKey, state: ElementState, repeat: bool) {
@@ -204,6 +231,10 @@ impl Sandbox {
                 self.scene.paused = !self.scene.paused;
                 return;
             }
+            KeyCode::KeyP => {
+                self.scene.marks = !self.scene.marks;
+                return;
+            }
             KeyCode::KeyD => {
                 self.scene.debug = !self.scene.debug;
                 return;
@@ -237,9 +268,10 @@ impl Sandbox {
         self.scene.mode = Some(mode);
         if self.scene.paused {
             self.scene.animator = Animator::default();
+            self.scene.animation_mode = MODES[mode];
             self.scene
                 .animator
-                .update(0.0, &self.rig, MODES[mode], &Kinematics::default());
+                .update(0.0, &self.pack.rig, MODES[mode], &Kinematics::default());
         }
     }
 }
@@ -307,7 +339,7 @@ impl ApplicationHandler for Sandbox {
                 button: MouseButton::Left,
                 ..
             } => match state {
-                ElementState::Pressed => self.scene.press(&self.rig, Instant::now()),
+                ElementState::Pressed => self.scene.press(&self.pack.rig, Instant::now()),
                 ElementState::Released => self.scene.release(Instant::now()),
             },
             WindowEvent::KeyboardInput { event, .. } => {
@@ -324,12 +356,19 @@ impl ApplicationHandler for Sandbox {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        let Some(display) = &self.display else { return };
         let now = Instant::now();
+        self.poll_pack(now);
+        let Some(display) = &self.display else { return };
         if self.scene.paused {
             self.next_step = now + STEP;
         } else {
-            step_simulation(&mut self.scene, &self.rig, &mut self.next_step, now);
+            step_simulation(
+                &mut self.scene,
+                &self.pack.rig,
+                self.config.experimental_humanoid,
+                &mut self.next_step,
+                now,
+            );
         }
         if self.next_draw <= now {
             display.window.request_redraw();
@@ -343,6 +382,6 @@ impl ApplicationHandler for Sandbox {
         } else {
             self.next_step.min(self.next_draw)
         };
-        event_loop.set_control_flow(ControlFlow::WaitUntil(wake));
+        event_loop.set_control_flow(ControlFlow::WaitUntil(wake.min(self.next_reload)));
     }
 }

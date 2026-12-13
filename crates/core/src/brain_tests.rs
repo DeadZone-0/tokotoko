@@ -179,3 +179,25 @@ fn startle_cooldown_outlasts_the_hop() {
     }
     assert!(tick(60.0));
 }
+
+#[test]
+fn pointer_wakes_human_without_triggering_a_startle() {
+    let config = Behaviour {
+        idle_seconds: [20.0, 20.0],
+        sleep_after_idle: 0.1,
+        ..Behaviour::default()
+    };
+    let mut brain = Brain::new(1, config);
+    brain.react_to_pointer = false;
+    let mut pet = Pet::new(Vec2::new(50.0, 20.0));
+    pet.ground = Ground::Ledge {
+        surface: Some(1),
+        rel_x: 50.0,
+    };
+    let ledges = [ledge(1, 0.0, 100.0, 20.0)];
+    for (x, expected) in [(35.0, Mode::Idle), (35.0, Mode::Sleep), (63.0, Mode::Idle)] {
+        let (intent, mode) = brain.decide(0.06, &mut pet, &ledges, Some(Vec2::new(x, 20.0)), &[]);
+        assert_eq!(mode, expected);
+        assert!(intent.jump.is_none());
+    }
+}

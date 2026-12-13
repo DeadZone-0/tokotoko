@@ -1,0 +1,124 @@
+name = "Ember"
+canvas = [128, 104]
+origin = [64, 89]
+scale = 0.75
+filter = "nearest"
+hitbox = [38, 28, 79, 61]
+
+parts = [
+    { name = "body", image = "body.png", pivot = [26, 17], attach = [64, 66], z = 3 },
+    { name = "head", parent = "body", image = "head.png", pivot = [15, 29], attach = [43, 12], z = 5 },
+    { name = "ear_far", parent = "head", image = "ear.png", pivot = [7, 13], attach = [12, 9], z = 4, rot = -23 },
+    { name = "ear_near", parent = "head", image = "ear.png", pivot = [7, 13], attach = [36, 8], z = 4, rot = 10 },
+    { name = "tail", parent = "body", image = "tail.png", pivot = [27, 11], attach = [10, 16], z = 1, rot = 20 },
+    { name = "tail_tip", parent = "tail", image = "tail_tip.png", pivot = [22, 9], attach = [8, 10], z = 0, rot = 12 },
+    { name = "back_far", parent = "body", image = "foot.png", pivot = [5, 4], attach = [17, 27], z = 2 },
+    { name = "front_far", parent = "body", image = "foot.png", pivot = [5, 4], attach = [48, 27], z = 2 },
+    { name = "back_near", parent = "body", image = "foot.png", pivot = [5, 4], attach = [11, 30], z = 4 },
+    { name = "front_near", parent = "body", image = "foot.png", pivot = [5, 4], attach = [40, 30], z = 4 },
+    { name = "eyes", parent = "head", image = { open = "eyes_open.png", closed = "eyes_closed.png", happy = "eyes_happy.png" }, pivot = [0, 0], attach = [16, 19], z = 6 },
+]
+
+[poses.idle]
+eyes = { variant = "open" }
+
+[poses.walk]
+head = { rot = 3 }
+tail_tip = { rot = -10 }
+
+[poses.run]
+body = { rot = 6, offset = [1, -3] }
+head = { rot = -4, offset = [3, 0] }
+ear_near = { rot = -25 }
+tail = { rot = -12 }
+tail_tip = { rot = -20 }
+
+[poses.sit]
+body = { rot = -19, offset = [0, 3], scale_x = 0.87 }
+head = { rot = 15, offset = [-3, -2] }
+back_near = { offset = [0, -2], rot = 14 }
+front_near = { offset = [-4, 8], rot = -7 }
+tail = { rot = -27 }
+eyes = { variant = "happy" }
+
+[poses.sleep]
+body = { offset = [0, 10], scale_y = 0.71 }
+head = { rot = 16, offset = [-2, 11] }
+ear_near = { rot = -17 }
+tail = { rot = -35 }
+tail_tip = { rot = -20 }
+front_near = { offset = [1, -2] }
+eyes = { variant = "closed" }
+
+[poses.fall]
+body = { rot = -12, offset = [0, -4] }
+front_near = { rot = -30, offset = [5, 1] }
+back_near = { rot = 28, offset = [-3, 2] }
+tail = { rot = 29 }
+ear_far = { rot = 21 }
+
+[poses.held]
+body = { rot = 9, offset = [0, -7] }
+head = { rot = -10 }
+front_near = { rot = 25, offset = [2, 4] }
+back_near = { rot = -28, offset = [0, 4] }
+tail = { rot = -42 }
+
+[poses.startled]
+body = { rot = -12, offset = [-1, -5] }
+head = { rot = -7, offset = [-3, -3] }
+ear_near = { rot = 26 }
+tail_tip = { rot = 18 }
+
+[poses.curious]
+head = { rot = 13, offset = [4, -2] }
+ear_far = { rot = -11 }
+tail_tip = { rot = 21 }
+
+[poses.landing]
+body = { offset = [0, 6], scale_x = 1.08, scale_y = 0.74 }
+head = { rot = 11, offset = [0, 2] }
+front_near = { offset = [5, -1], rot = -10 }
+tail = { rot = -15 }
+eyes = { variant = "closed" }
+
+[drives]
+walk_back_near_swing = { part = "back_near", channel = "offset_x", kind = "sine", params = { freq = 2.2, amp = 5, phase = -1.570796 }, active_in = ["walk"] }
+walk_back_near_lift = { part = "back_near", channel = "offset_y", kind = "sine", params = { freq = 2.2, amp = -3.5, phase = 0.000000, positive_half = true }, active_in = ["walk"] }
+walk_front_near_swing = { part = "front_near", channel = "offset_x", kind = "sine", params = { freq = 2.2, amp = 5, phase = -3.141593 }, active_in = ["walk"] }
+walk_front_near_lift = { part = "front_near", channel = "offset_y", kind = "sine", params = { freq = 2.2, amp = -3.5, phase = -1.570796, positive_half = true }, active_in = ["walk"] }
+walk_back_far_swing = { part = "back_far", channel = "offset_x", kind = "sine", params = { freq = 2.2, amp = 5, phase = 1.570796 }, active_in = ["walk"] }
+walk_back_far_lift = { part = "back_far", channel = "offset_y", kind = "sine", params = { freq = 2.2, amp = -3.5, phase = 3.141593, positive_half = true }, active_in = ["walk"] }
+walk_front_far_swing = { part = "front_far", channel = "offset_x", kind = "sine", params = { freq = 2.2, amp = 5, phase = 0.000000 }, active_in = ["walk"] }
+walk_front_far_lift = { part = "front_far", channel = "offset_y", kind = "sine", params = { freq = 2.2, amp = -3.5, phase = 1.570796, positive_half = true }, active_in = ["walk"] }
+run_front_near_swing = { part = "front_near", channel = "offset_x", kind = "sine", params = { freq = 3.4, amp = 8, phase = -1.570796 }, active_in = ["run"] }
+run_front_near_lift = { part = "front_near", channel = "offset_y", kind = "sine", params = { freq = 3.4, amp = -5.5, phase = 0.000000, positive_half = true }, active_in = ["run"] }
+run_front_far_swing = { part = "front_far", channel = "offset_x", kind = "sine", params = { freq = 3.4, amp = 8, phase = -2.020796 }, active_in = ["run"] }
+run_front_far_lift = { part = "front_far", channel = "offset_y", kind = "sine", params = { freq = 3.4, amp = -5.5, phase = -0.450000, positive_half = true }, active_in = ["run"] }
+run_back_near_swing = { part = "back_near", channel = "offset_x", kind = "sine", params = { freq = 3.4, amp = 8, phase = 1.570796 }, active_in = ["run"] }
+run_back_near_lift = { part = "back_near", channel = "offset_y", kind = "sine", params = { freq = 3.4, amp = -5.5, phase = 3.141593, positive_half = true }, active_in = ["run"] }
+run_back_far_swing = { part = "back_far", channel = "offset_x", kind = "sine", params = { freq = 3.4, amp = 8, phase = 1.120796 }, active_in = ["run"] }
+run_back_far_lift = { part = "back_far", channel = "offset_y", kind = "sine", params = { freq = 3.4, amp = -5.5, phase = 2.691593, positive_half = true }, active_in = ["run"] }
+walk_bob = { part = "body", channel = "offset_y", kind = "sine", params = { freq = 4.4, amp = -1.4, phase = 0.000000, positive_half = true }, active_in = ["walk"] }
+run_bound = { part = "body", channel = "offset_y", kind = "sine", params = { freq = 3.4, amp = -4, phase = 0.300000, positive_half = true }, active_in = ["run"] }
+run_pitch = { part = "body", channel = "rot", kind = "sine", params = { freq = 3.4, amp = 6, phase = 0.700000 }, active_in = ["run"] }
+run_head = { part = "head", channel = "rot", kind = "sine", params = { freq = 3.4, amp = -5, phase = 0.900000 }, active_in = ["run"] }
+tail_sway = { part = "tail_tip", channel = "rot", kind = "sine", params = { freq = 1.4, amp = 11, phase = 0.600000 }, active_in = ["idle", "walk", "curious"] }
+breathing = { part = "body", channel = "scale_y", kind = "sine", params = { freq = 0.7, amp = 0.045, phase = 0.000000 }, active_in = ["idle", "sit", "sleep"] }
+curious_ear = { part = "ear_near", channel = "rot", kind = "sine", params = { freq = 3.2, amp = 9, phase = 0.000000 }, active_in = ["curious"] }
+held_dangle = { part = "front_near", channel = "rot", kind = "sine", params = { freq = 2.5, amp = 13, phase = 0 }, active_in = ["held"] }
+fall_ear = { part = "ear_far", channel = "rot", kind = "sine", params = { freq = 5, amp = 13, phase = 0.9 }, active_in = ["fall"] }
+
+[drives.tail_follow]
+part = "tail"
+channel = "rot"
+kind = "follow"
+params = { gain = -0.11, stiffness = 125, damping = 18 }
+active_in = ["walk", "run", "fall", "held"]
+
+[drives.ear_follow]
+part = "ear_near"
+channel = "rot"
+kind = "follow"
+params = { gain = -0.12, stiffness = 160, damping = 19 }
+active_in = ["walk", "run", "fall", "held"]

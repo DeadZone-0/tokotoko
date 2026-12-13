@@ -32,6 +32,8 @@ pub(crate) struct Scene {
     events: Vec<PetEvent>,
     landing: f32,
     pub debug: bool,
+    pub marks: bool,
+    pub animation_mode: &'static str,
     pub paused: bool,
     pub mode: Option<usize>,
     pub animator: Animator,
@@ -81,6 +83,8 @@ impl Scene {
             events: Vec::new(),
             landing: 0.0,
             debug: false,
+            marks: false,
+            animation_mode: "idle",
             paused: false,
             mode: None,
             animator: Animator::default(),
@@ -148,12 +152,20 @@ impl Scene {
     }
 }
 
-pub(crate) fn step_simulation(scene: &mut Scene, rig: &Rig, next_step: &mut Instant, now: Instant) {
+pub(crate) fn step_simulation(
+    scene: &mut Scene,
+    rig: &Rig,
+    experimental_humanoid: bool,
+    next_step: &mut Instant,
+    now: Instant,
+) {
     if *next_step > now {
         return;
     }
     let (output, ledges) = build_world(scene.size, &scene.windows, scene.floor);
     let dt = STEP.as_secs_f32();
+    scene.brain.react_to_pointer = rig.humanoid.is_none();
+    let experimental_humanoid = experimental_humanoid && rig.humanoid.is_some();
     *next_step = (*next_step).max(now - 11 * STEP);
     while *next_step <= now {
         let (intent, mode) = if scene.manual {
@@ -167,8 +179,18 @@ pub(crate) fn step_simulation(scene: &mut Scene, rig: &Rig, next_step: &mut Inst
             .pet
             .step(dt, &ledges, std::slice::from_ref(&output), intent);
 
+        let velocity = match scene.grab {
+            Some(Grab::Pet { start, .. }) if experimental_humanoid => scene
+                .pet
+                .held_velocity(now.duration_since(start).as_secs_f64())
+                .clamp_length_max(500.0),
+            _ => scene.pet.vel,
+        };
         let mut motion = Kinematics {
-            velocity: scene.pet.vel,
+            velocity,
+            pointer_from_feet: scene.cursor.map(|cursor| cursor - scene.pet.pos),
+            facing_left: matches!(scene.pet.facing, Facing::Left),
+            experimental_humanoid,
             ..Kinematics::default()
         };
         for event in &scene.events {
@@ -195,6 +217,7 @@ pub(crate) fn step_simulation(scene: &mut Scene, rig: &Rig, next_step: &mut Inst
             Ground::Ledge { .. } => Mode::Walk,
         };
         let pose = scene.mode.map_or(mode.as_str(), |index| MODES[index]);
+        scene.animation_mode = pose;
         scene.animator.update(dt, rig, pose, &motion);
         scene.landing = (scene.landing - dt).max(0.0);
         *next_step += STEP;
@@ -297,7 +320,8 @@ pub(crate) fn draw_scene(
 
     let feet = scene.pet.pos;
     let corner = feet - Vec2::from_array(rig.origin) * rig.scale;
-    let pet = renderer.draw(&rig.resolve(pose, scene.pet.facing));
+    let parts = rig.resolve(pose, scene.pet.facing);
+    let pet = renderer.draw(&parts);
     let paint = PixmapPaint {
         quality: match rig.filter {
             tokotoko_core::rig::Filter::Nearest => tiny_skia::FilterQuality::Nearest,
@@ -339,9 +363,12 @@ pub(crate) fn draw_scene(
             scale,
         );
     }
+    if scene.marks {
+        crate::marks::draw_marks(frame, &parts, rig, pose, scene.pet.facing, corner, scale);
+    }
 }
 
-fn fill(frame: &mut Pixmap, rect: Rect, [r, g, b]: [u8; 3], scale: f32) {
+pub(crate) fn fill(frame: &mut Pixmap, rect: Rect, [r, g, b]: [u8; 3], scale: f32) {
     if let Some(rect) = tiny_skia::Rect::from_xywh(
         rect.x * scale,
         rect.y * scale,

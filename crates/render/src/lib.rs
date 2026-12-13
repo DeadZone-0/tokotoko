@@ -1,8 +1,12 @@
-use std::{collections::HashMap, path::Path};
+use std::{collections::HashMap, fs, path::Path};
 
 use anyhow::{ensure, Context, Result};
 use tiny_skia::{Color, FilterQuality, Pixmap, PixmapPaint, Transform};
 use tokotoko_core::rig::{DrawPart, Filter, Image, Rig};
+
+mod sheet;
+
+pub use sheet::contact_sheet;
 
 pub struct Atlas {
     parts: HashMap<String, Sprites>,
@@ -13,28 +17,59 @@ enum Sprites {
     Variants(HashMap<String, Pixmap>),
 }
 
+pub fn read_rig(dir: &Path) -> Result<Rig> {
+    let path = dir.join("rig.toml");
+    let input = fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?;
+    Rig::from_toml(&input).with_context(|| format!("parse {}", path.display()))
+}
+
 impl Atlas {
     pub fn load(rig: &Rig, dir: &Path) -> Result<Self> {
-        let load = |file: &str| {
-            let path = dir.join(file);
-            Pixmap::load_png(&path).with_context(|| format!("load {}", path.display()))
-        };
-
-        let mut parts = HashMap::with_capacity(rig.parts().len());
-        for part in rig.parts() {
-            let sprites = match &part.image {
-                Image::File(file) => Sprites::File(load(file)?),
-                Image::Variants(files) => {
-                    let mut variants = HashMap::with_capacity(files.len());
-                    for (variant, file) in files {
-                        variants.insert(variant.clone(), load(file)?);
-                    }
-                    Sprites::Variants(variants)
-                }
-            };
-            parts.insert(part.name.clone(), sprites);
+        let (atlas, issues) = Self::load_partial(rig, dir);
+        match issues.into_iter().next() {
+            Some(error) => Err(error),
+            None => Ok(atlas),
         }
-        Ok(Self { parts })
+    }
+
+    pub fn load_partial(rig: &Rig, dir: &Path) -> (Self, Vec<anyhow::Error>) {
+        let mut parts = HashMap::with_capacity(rig.parts().len());
+        let mut issues = Vec::new();
+        for part in rig.parts() {
+            let mut variants = HashMap::new();
+            for (variant, file) in part.image.files() {
+                let path = dir.join(file);
+                match Pixmap::load_png(&path)
+                    .with_context(|| format!("part '{}' image {}", part.name, path.display()))
+                {
+                    Ok(image) => match variant {
+                        Some(name) => {
+                            variants.insert(name.to_owned(), image);
+                        }
+                        None => {
+                            parts.insert(part.name.clone(), Sprites::File(image));
+                        }
+                    },
+                    Err(error) => issues.push(error),
+                }
+            }
+            if matches!(part.image, Image::Variants(_)) {
+                parts.insert(part.name.clone(), Sprites::Variants(variants));
+            }
+        }
+        (Self { parts }, issues)
+    }
+
+    pub fn image_size(&self, part: &str, variant: Option<&str>) -> Option<[u32; 2]> {
+        let image = self.sprite(part, variant)?;
+        Some([image.width(), image.height()])
+    }
+
+    fn sprite(&self, part: &str, variant: Option<&str>) -> Option<&Pixmap> {
+        match self.parts.get(part)? {
+            Sprites::File(image) => Some(image),
+            Sprites::Variants(images) => images.get(variant?),
+        }
     }
 }
 
@@ -72,14 +107,7 @@ impl Renderer {
     pub fn draw(&mut self, parts: &[DrawPart<'_>]) -> &Pixmap {
         self.pixmap.fill(Color::TRANSPARENT);
         for part in parts {
-            let sprite = match self.atlas.parts.get(&part.part.name) {
-                Some(Sprites::File(sprite)) => Some(sprite),
-                Some(Sprites::Variants(variants)) => {
-                    part.variant.and_then(|name| variants.get(name))
-                }
-                None => None,
-            };
-            let Some(sprite) = sprite else {
+            let Some(sprite) = self.atlas.sprite(&part.part.name, part.variant) else {
                 continue;
             };
 

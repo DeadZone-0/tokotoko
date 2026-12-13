@@ -4,7 +4,11 @@ use anyhow::{bail, Result};
 use glam::{Affine2, Vec2};
 use serde::Deserialize;
 
-use crate::{anim::Drive, geom::Rect};
+use crate::{
+    anim::{Drive, DriveKind},
+    geom::Rect,
+    humanoid::Humanoid,
+};
 
 #[derive(Deserialize)]
 #[serde(remote = "Self")]
@@ -16,6 +20,7 @@ pub struct Rig {
     pub scale: f32,
     pub filter: Filter,
     pub hitbox: [f32; 4],
+    pub humanoid: Option<Humanoid>,
     parts: Vec<Part>,
     #[serde(default)]
     pub poses: BTreeMap<String, Pose>,
@@ -48,6 +53,8 @@ pub struct Part {
     pub rot: f32,
     #[serde(default = "flip_with_facing")]
     pub flip_with_facing: bool,
+    #[serde(default = "visible")]
+    pub visible: bool,
 }
 
 #[derive(Deserialize)]
@@ -55,6 +62,21 @@ pub struct Part {
 pub enum Image {
     File(String),
     Variants(BTreeMap<String, String>),
+}
+
+impl Image {
+    pub fn files(&self) -> impl Iterator<Item = (Option<&str>, &str)> {
+        let (file, variants) = match self {
+            Self::File(file) => (Some((None, file.as_str())), None),
+            Self::Variants(variants) => (None, Some(variants)),
+        };
+        file.into_iter().chain(
+            variants
+                .into_iter()
+                .flatten()
+                .map(|(name, file)| (Some(name.as_str()), file.as_str())),
+        )
+    }
 }
 
 pub type Pose = BTreeMap<String, PartPose>;
@@ -81,6 +103,14 @@ pub struct PartPose {
     pub scale_x: f32,
     pub scale_y: f32,
     pub variant: Option<String>,
+    pub visible: Option<bool>,
+    pub entry: Option<VariantEntry>,
+}
+
+#[derive(Clone, Deserialize)]
+pub struct VariantEntry {
+    pub fps: f32,
+    pub variants: Vec<String>,
 }
 
 impl Default for PartPose {
@@ -92,6 +122,8 @@ impl Default for PartPose {
             scale_x: 1.0,
             scale_y: 1.0,
             variant: None,
+            visible: None,
+            entry: None,
         }
     }
 }
@@ -110,6 +142,10 @@ pub struct DrawPart<'a> {
 }
 
 fn flip_with_facing() -> bool {
+    true
+}
+
+fn visible() -> bool {
     true
 }
 
@@ -156,12 +192,36 @@ impl Rig {
             }
         }
 
+        if let Some(humanoid) = &self.humanoid {
+            for name in [&humanoid.head, &humanoid.torso] {
+                if !names.contains_key(name.as_str()) {
+                    bail!("humanoid refers to unknown part '{name}'");
+                }
+            }
+            if !(0.0..=self.canvas[1]).contains(&humanoid.eye_y) {
+                bail!("humanoid eye_y must be inside the canvas");
+            }
+        }
+
         for (pose, entries) in &self.poses {
             for (part, entry) in entries {
                 let Some(&index) = names.get(part.as_str()) else {
                     bail!("pose '{pose}' refers to unknown part '{part}'");
                 };
-                if let Some(variant) = &entry.variant {
+                let frames = if let Some(sequence) = &entry.entry {
+                    if !sequence.fps.is_finite()
+                        || sequence.fps <= 0.0
+                        || sequence.variants.is_empty()
+                    {
+                        bail!(
+                            "pose '{pose}' needs entry frames and a positive fps for part '{part}'"
+                        );
+                    }
+                    sequence.variants.as_slice()
+                } else {
+                    &[]
+                };
+                for variant in entry.variant.iter().chain(frames) {
                     if !matches!(&self.parts[index].image, Image::Variants(variants) if variants.contains_key(variant))
                     {
                         bail!(
@@ -175,6 +235,9 @@ impl Rig {
         for (name, drive) in &self.drives {
             if !names.contains_key(drive.part.as_str()) {
                 bail!("drive '{name}' refers to unknown part '{}'", drive.part);
+            }
+            if matches!(&drive.kind, DriveKind::Keyframes(frames) if !frames.is_valid()) {
+                bail!("drive '{name}' needs finite keyframes and a positive frequency");
             }
         }
 
@@ -219,7 +282,7 @@ impl Rig {
 
     pub fn resolve(&self, pose: &PoseState, facing: Facing) -> Vec<DrawPart<'_>> {
         let neutral = PartPose::default();
-        let mut transforms = vec![Affine2::IDENTITY; self.parts.len()];
+        let mut transforms = vec![None; self.parts.len()];
         let mut draws = Vec::with_capacity(self.parts.len());
         let mirror = Affine2::from_scale_angle_translation(
             Vec2::new(-1.0, 1.0),
@@ -234,6 +297,9 @@ impl Rig {
         for &index in &self.order {
             let part = &self.parts[index];
             let entry = pose.parts.get(&part.name).unwrap_or(&neutral);
+            if !entry.visible.unwrap_or(part.visible) {
+                continue;
+            }
             let pivot = Vec2::from_array(part.pivot);
             let attach = Vec2::from_array(part.attach) + Vec2::from_array(entry.offset);
             let local = Affine2::from_scale_angle_translation(
@@ -243,8 +309,16 @@ impl Rig {
             ) * Affine2::from_translation(-pivot);
 
             // A root's attachment is in canvas coordinates.
-            let right = self.parents[index].map_or(local, |parent| transforms[parent] * local);
-            transforms[index] = right;
+            let right = match self.parents[index] {
+                Some(parent) => {
+                    let Some(transform) = transforms[parent] else {
+                        continue;
+                    };
+                    transform * local
+                }
+                None => local,
+            };
+            transforms[index] = Some(right);
             let transform = match facing {
                 Facing::Right => right,
                 Facing::Left if part.flip_with_facing => mirror * right,

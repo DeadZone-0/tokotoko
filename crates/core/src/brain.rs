@@ -39,6 +39,7 @@ impl Mode {
 }
 
 pub struct Brain {
+    pub react_to_pointer: bool,
     rng: fastrand::Rng,
     config: Behaviour,
     mode: Mode,
@@ -53,6 +54,7 @@ pub struct Brain {
 impl Brain {
     pub fn new(seed: u64, config: Behaviour) -> Self {
         let mut brain = Self {
+            react_to_pointer: true,
             rng: fastrand::Rng::with_seed(seed),
             config,
             mode: Mode::Idle,
@@ -128,7 +130,8 @@ impl Brain {
             self.idle();
         }
 
-        if self.startle_wait == 0.0
+        if self.react_to_pointer
+            && self.startle_wait == 0.0
             && moved
             && distance <= self.config.startle_radius
             && movement / dt >= self.config.startle_speed
@@ -145,7 +148,8 @@ impl Brain {
             return (intent, self.mode);
         }
 
-        if self.mode == Mode::Curious && (!near || self.remaining <= 0.0) {
+        if self.mode == Mode::Curious && (!self.react_to_pointer || !near || self.remaining <= 0.0)
+        {
             self.idle();
         }
         if matches!(self.mode, Mode::Idle | Mode::Sit | Mode::Curious) {
@@ -155,7 +159,8 @@ impl Brain {
                 return (intent, self.mode);
             }
         }
-        if near
+        if self.react_to_pointer
+            && near
             && self.mode != Mode::Curious
             && (approached || moved)
             && self.config.curious_seconds > 0.0
