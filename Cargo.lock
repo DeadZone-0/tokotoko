@@ -1498,6 +1498,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "tokotoko-hyprland"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "glam",
+ "smithay-client-toolkit",
+ "tiny-skia 0.12.0",
+ "tokotoko-core",
+ "tokotoko-render",
+ "wayland-client",
+]
+
+[[package]]
 name = "tokotoko-render"
 version = "0.1.0"
 dependencies = [
