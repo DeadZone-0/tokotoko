@@ -24,7 +24,12 @@ fn main() -> Result<()> {
     let frame = renderer.draw(&rig.resolve(&pose, Facing::Right));
     let [x, y, w, h] = rig.hitbox;
     let mut overlay = Overlay::connect()?;
-    overlay.set_frame(frame, Rect::new(x, y, w, h), rig.scale)?;
+    overlay.set_frame(
+        frame,
+        Rect::new(x, y, w, h),
+        rig.scale,
+        [frame.width(), frame.height()],
+    )?;
     let start = Instant::now();
     loop {
         for event in overlay.dispatch()? {

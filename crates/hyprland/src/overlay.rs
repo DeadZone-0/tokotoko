@@ -1,10 +1,13 @@
-use std::io::ErrorKind;
+use std::{
+    io::ErrorKind,
+    os::fd::{AsFd, BorrowedFd},
+};
 
 use anyhow::{ensure, Context, Result};
 use glam::Vec2;
 use smithay_client_toolkit::{
     compositor::CompositorState,
-    output::{OutputInfo, OutputState},
+    output::{OutputData, OutputInfo, OutputState},
     registry::RegistryState,
     seat::SeatState,
     shell::{
@@ -23,6 +26,13 @@ use wayland_client::{
     globals::registry_queue_init,
     protocol::{wl_output::WlOutput, wl_region::WlRegion, wl_shm, wl_surface::WlSurface},
     Connection, EventQueue, Proxy, QueueHandle,
+};
+use wayland_protocols::wp::{
+    fractional_scale::v1::client::{
+        wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1,
+        wp_fractional_scale_v1::WpFractionalScaleV1,
+    },
+    viewporter::client::{wp_viewport::WpViewport, wp_viewporter::WpViewporter},
 };
 
 use crate::events::Events;
@@ -52,6 +62,8 @@ pub struct Overlay {
     events: Events,
     compositor: CompositorState,
     shell: LayerShell,
+    viewporter: Option<WpViewporter>,
+    fractional: Option<WpFractionalScaleManagerV1>,
     frame: Option<Frame>,
     buffers: Option<Buffers>,
     pixels_changed: bool,
@@ -59,6 +71,7 @@ pub struct Overlay {
 
 struct Frame {
     size: [u32; 2],
+    logical_size: [u32; 2],
     rgba: Vec<u8>,
     hitbox: Option<[i32; 4]>,
     canvas_scale: f32,
@@ -74,7 +87,10 @@ struct Buffers {
 pub(crate) struct Surface {
     pub layer: LayerSurface,
     pub output: WlOutput,
-    size: [u32; 2],
+    logical_size: [u32; 2],
+    viewport: Option<WpViewport>,
+    fractional: Option<WpFractionalScaleV1>,
+    pub preferred_scale: Option<u32>,
     pub configured: bool,
     pub waiting: bool,
     pub canvas_scale: f32,
@@ -90,6 +106,10 @@ impl Overlay {
         let compositor = CompositorState::bind(&globals, &qh).context("bind wl_compositor")?;
         let shell = LayerShell::bind(&globals, &qh).context("bind wlr layer shell")?;
         let shm = Shm::bind(&globals, &qh).context("bind wl_shm")?;
+        let viewporter = globals.bind(&qh, 1..=1, ()).ok();
+        let fractional = viewporter
+            .as_ref()
+            .and_then(|_| globals.bind(&qh, 1..=1, ()).ok());
         let mut events = Events {
             registry: RegistryState::new(&globals),
             seats: SeatState::new(&globals, &qh),
@@ -105,6 +125,8 @@ impl Overlay {
             events,
             compositor,
             shell,
+            viewporter,
+            fractional,
             frame: None,
             buffers: None,
             pixels_changed: false,
@@ -115,6 +137,46 @@ impl Overlay {
         self.events.outputs.outputs().filter_map(|output| {
             let info = self.events.outputs.info(&output)?;
             Some((output, info))
+        })
+    }
+
+    pub fn surface_origin(&self) -> Option<Vec2> {
+        let [x, y] = self.events.surface.as_ref()?.origin;
+        Some(Vec2::new(x as f32, y as f32))
+    }
+
+    pub fn buffer_scale(&self, output_name: &str, nominal: u32) -> u32 {
+        if self.viewporter.is_none() {
+            return self
+                .output_named(output_name)
+                .and_then(|output| {
+                    output.data::<OutputData>().map(|data| {
+                        data.with_output_info(|info| 120 * info.scale_factor.max(1) as u32)
+                    })
+                })
+                .unwrap_or(120);
+        }
+        self.events
+            .surface
+            .as_ref()
+            .and_then(|surface| {
+                let data = surface.output.data::<OutputData>()?;
+                data.with_output_info(|info| {
+                    if info.name.as_deref() == Some(output_name) {
+                        surface.preferred_scale
+                    } else {
+                        None
+                    }
+                })
+            })
+            .unwrap_or(nominal)
+    }
+
+    pub fn output_named(&self, name: &str) -> Option<WlOutput> {
+        self.events.outputs.outputs().find(|output| {
+            output.data::<OutputData>().is_some_and(|data| {
+                data.with_output_info(|info| info.name.as_deref() == Some(name))
+            })
         })
     }
 
@@ -132,13 +194,25 @@ impl Overlay {
         Ok(std::mem::take(&mut self.events.pointer_events))
     }
 
-    pub fn set_frame(&mut self, pixmap: &Pixmap, hitbox: Rect, canvas_scale: f32) -> Result<()> {
+    pub fn set_frame(
+        &mut self,
+        pixmap: &Pixmap,
+        hitbox: Rect,
+        canvas_scale: f32,
+        logical_size: [u32; 2],
+    ) -> Result<()> {
         ensure!(
             canvas_scale.is_finite() && canvas_scale > 0.0,
             "invalid canvas scale"
         );
         let size = [pixmap.width(), pixmap.height()];
-        let hitbox = input_bounds(hitbox, canvas_scale, size);
+        ensure!(
+            logical_size
+                .into_iter()
+                .all(|size| size > 0 && size <= i32::MAX as u32),
+            "invalid logical size"
+        );
+        let hitbox = input_bounds(hitbox, canvas_scale, logical_size);
         match &mut self.frame {
             Some(frame) if frame.size == size => {
                 if frame.rgba != pixmap.data() {
@@ -147,10 +221,12 @@ impl Overlay {
                 }
                 frame.hitbox = hitbox;
                 frame.canvas_scale = canvas_scale;
+                frame.logical_size = logical_size;
             }
             _ => {
                 self.frame = Some(Frame {
                     size,
+                    logical_size,
                     rgba: pixmap.data().to_vec(),
                     hitbox,
                     canvas_scale,
@@ -171,12 +247,9 @@ impl Overlay {
         let origin = [origin_local.x.round() as i32, origin_local.y.round() as i32];
         let qh = self.queue.handle();
 
-        if self
-            .events
-            .surface
-            .as_ref()
-            .is_none_or(|surface| &surface.output != output || surface.size != frame.size)
-        {
+        if self.events.surface.as_ref().is_none_or(|surface| {
+            &surface.output != output || surface.logical_size != frame.logical_size
+        }) {
             self.events.drop_surface();
             self.events.surface = Some(self.create_surface(output, frame, origin, &qh));
             self.pixels_changed = true;
@@ -202,6 +275,9 @@ impl Overlay {
             let buffers = self.buffers.as_mut().expect("overlay buffers");
             if !buffers.attach(wl, &frame.rgba)? {
                 return Ok(());
+            }
+            if surface.viewport.is_none() && wl.version() >= 3 {
+                wl.set_buffer_scale((frame.size[0] / frame.logical_size[0]).max(1) as i32);
             }
             if wl.version() >= 4 {
                 wl.damage_buffer(0, 0, frame.size[0] as i32, frame.size[1] as i32);
@@ -250,20 +326,49 @@ impl Overlay {
         layer.set_anchor(Anchor::TOP | Anchor::LEFT);
         layer.set_exclusive_zone(-1);
         layer.set_keyboard_interactivity(KeyboardInteractivity::None);
-        layer.set_size(frame.size[0], frame.size[1]);
+        let [width, height] = frame.logical_size;
+        layer.set_size(width, height);
         layer.set_margin(origin[1], 0, 0, origin[0]);
         input_region(&self.compositor, qh, layer.wl_surface(), frame.hitbox);
+        let viewport = self.viewporter.as_ref().map(|manager| {
+            let viewport = manager.get_viewport(layer.wl_surface(), qh, ());
+            viewport.set_destination(width as i32, height as i32);
+            viewport
+        });
+        let fractional = self.fractional.as_ref().map(|manager| {
+            manager.get_fractional_scale(layer.wl_surface(), qh, layer.wl_surface().clone())
+        });
         layer.commit();
         Surface {
             layer,
             output: output.clone(),
-            size: frame.size,
+            logical_size: frame.logical_size,
+            viewport,
+            fractional,
+            preferred_scale: None,
             configured: false,
             waiting: false,
             canvas_scale: frame.canvas_scale,
             origin,
             hitbox: frame.hitbox,
         }
+    }
+}
+
+impl Drop for Surface {
+    fn drop(&mut self) {
+        if let Some(fractional) = &self.fractional {
+            fractional.destroy();
+        }
+        if let Some(viewport) = &self.viewport {
+            viewport.destroy();
+        }
+    }
+}
+
+impl AsFd for Overlay {
+    fn as_fd(&self) -> BorrowedFd<'_> {
+        self.queue.as_fd()
     }
 }
 

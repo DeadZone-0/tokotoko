@@ -77,10 +77,14 @@ pub struct Renderer {
     atlas: Atlas,
     pixmap: Pixmap,
     paint: PixmapPaint,
-    scale: f32,
+    scale: [f32; 2],
 }
 
 impl Renderer {
+    pub fn pixmap(&self) -> &Pixmap {
+        &self.pixmap
+    }
+
     pub fn new(rig: &Rig, atlas: Atlas) -> Result<Self> {
         let [width, height] = rig.canvas.map(|size| (size * rig.scale).ceil());
         ensure!(
@@ -100,8 +104,16 @@ impl Renderer {
             atlas,
             pixmap,
             paint,
-            scale: rig.scale,
+            scale: [rig.scale; 2],
         })
+    }
+
+    pub fn resize(&mut self, [width, height]: [u32; 2], scale: [f32; 2]) -> Result<()> {
+        if [self.pixmap.width(), self.pixmap.height()] != [width, height] {
+            self.pixmap = Pixmap::new(width, height).context("invalid scaled canvas size")?;
+        }
+        self.scale = scale;
+        Ok(())
     }
 
     pub fn draw(&mut self, parts: &[DrawPart<'_>]) -> &Pixmap {
@@ -111,10 +123,18 @@ impl Renderer {
                 continue;
             };
 
-            let x = part.transform.matrix2.x_axis * self.scale;
-            let y = part.transform.matrix2.y_axis * self.scale;
-            let origin = part.transform.translation * self.scale;
-            let transform = Transform::from_row(x.x, x.y, y.x, y.y, origin.x, origin.y);
+            let x = part.transform.matrix2.x_axis;
+            let y = part.transform.matrix2.y_axis;
+            let origin = part.transform.translation;
+            let [sx, sy] = self.scale;
+            let transform = Transform::from_row(
+                x.x * sx,
+                x.y * sy,
+                y.x * sx,
+                y.y * sy,
+                origin.x * sx,
+                origin.y * sy,
+            );
             self.pixmap
                 .draw_pixmap(0, 0, sprite.as_ref(), &self.paint, transform, None);
         }

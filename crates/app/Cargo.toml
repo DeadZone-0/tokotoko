@@ -3,3 +3,17 @@ name = "tokotoko-app"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+
+[[bin]]
+name = "perch"
+path = "src/main.rs"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+anyhow = "1"
+calloop = { version = "0.13", features = ["signals"] }
+glam = "0.34"
+log = "0.4"
+pico-args = "0.5"
+tokotoko-core = { path = "../core" }
+tokotoko-hyprland = { path = "../hyprland" }
+tokotoko-render = { path = "../render" }

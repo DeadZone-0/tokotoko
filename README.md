@@ -1,3 +1,43 @@
 # tokotoko
 
-tokotoko is a desktop pet written in Rust. The pet will walk along the top edges of open windows.
+tokotoko is a desktop pet written in Rust. It walks along the top edges of open windows in Hyprland.
+
+Run it from the checkout with `cargo run -p tokotoko-app`. Use `-- --pet pets/<name>` to select a pack, or `-- --list-windows` to print surfaces and ledges.
+
+Settings go in `$XDG_CONFIG_HOME/tokotoko/config.toml`, or `~/.config/tokotoko/config.toml` when `XDG_CONFIG_HOME` is unset. Use `--config <path>` for a different file and `--verbose` for debug logs.
+
+For startup, build with `cargo build --release -p tokotoko-app` and add this line to `hyprland.conf` with your checkout path.
+
+```ini
+exec-once = /path/to/tokotoko/target/release/perch --pet /path/to/tokotoko/pets/blob
+```
+
+In `hyprland.lua`, use the same command in a startup hook.
+
+```lua
+hl.on("hyprland.start", function()
+    hl.exec_cmd("/path/to/tokotoko/target/release/perch --pet /path/to/tokotoko/pets/blob")
+end)
+```
+
+For a systemd user service, save this as `~/.config/systemd/user/perch.service`. Replace the paths with your checkout path.
+
+```ini
+[Unit]
+Description=Tokotoko desktop pet
+PartOf=graphical-session.target
+
+[Service]
+Type=exec
+ExecStart=/path/to/tokotoko/target/release/perch --pet /path/to/tokotoko/pets/blob
+Restart=on-failure
+RestartSec=2
+```
+
+Run `systemctl --user daemon-reload` and use this `exec-once` line to start the service with Hyprland's session variables.
+
+```ini
+exec-once = systemctl --user import-environment WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE && systemctl --user start perch.service
+```
+
+For Lua, pass the service command to `hl.exec_cmd` in the same startup hook.

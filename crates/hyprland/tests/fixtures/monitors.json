@@ -1,0 +1,25 @@
+[
+  {
+    "id": 0,
+    "name": "DVI-D-1",
+    "width": 1366,
+    "height": 768,
+    "x": 0,
+    "y": 0,
+    "activeWorkspace": {
+      "address": "3",
+      "id": 3,
+      "type": "normal",
+      "name": "3"
+    },
+    "reserved": [
+      0,
+      46,
+      0,
+      0
+    ],
+    "scale": 1,
+    "transform": 0,
+    "disabled": false
+  }
+]

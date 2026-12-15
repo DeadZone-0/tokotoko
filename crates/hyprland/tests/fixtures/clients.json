@@ -1,0 +1,74 @@
+[
+  {
+    "stableId": "18000004",
+    "mapped": true,
+    "hidden": false,
+    "at": [
+      10,
+      56
+    ],
+    "size": [
+      1346,
+      702
+    ],
+    "workspace": {
+      "address": "2",
+      "id": 2,
+      "type": "normal",
+      "name": "2"
+    },
+    "floating": false,
+    "monitor": 0,
+    "class": "brave-browser",
+    "fullscreen": 0,
+    "focusHistoryID": 1
+  },
+  {
+    "stableId": "1800000b",
+    "mapped": true,
+    "hidden": false,
+    "at": [
+      10,
+      56
+    ],
+    "size": [
+      1346,
+      702
+    ],
+    "workspace": {
+      "address": "1",
+      "id": 1,
+      "type": "normal",
+      "name": "1"
+    },
+    "floating": false,
+    "monitor": 0,
+    "class": "kitty",
+    "fullscreen": 1,
+    "focusHistoryID": 2
+  },
+  {
+    "stableId": "18000026",
+    "mapped": true,
+    "hidden": false,
+    "at": [
+      10,
+      56
+    ],
+    "size": [
+      1346,
+      702
+    ],
+    "workspace": {
+      "address": "3",
+      "id": 3,
+      "type": "normal",
+      "name": "3"
+    },
+    "floating": false,
+    "monitor": 0,
+    "class": "steam",
+    "fullscreen": 0,
+    "focusHistoryID": 0
+  }
+]

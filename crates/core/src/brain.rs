@@ -69,6 +69,14 @@ impl Brain {
         brain
     }
 
+    pub fn wake_for_pointer(&mut self) {
+        if self.mode == Mode::Sleep {
+            self.idle_elapsed = 0.0;
+            self.pointer_near = false;
+            self.idle();
+        }
+    }
+
     pub fn decide(
         &mut self,
         dt: f32,

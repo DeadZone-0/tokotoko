@@ -38,12 +38,14 @@ impl Rect {
     }
 }
 
+#[derive(PartialEq)]
 pub struct Surface {
     pub id: u64,
     pub rect: Rect,
     pub z: u32,
 }
 
+#[derive(PartialEq)]
 pub struct Output {
     pub id: u32,
     pub rect: Rect,

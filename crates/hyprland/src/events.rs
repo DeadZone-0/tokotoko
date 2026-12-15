@@ -22,7 +22,14 @@ use wayland_client::{
         wl_output::WlOutput, wl_pointer::WlPointer, wl_region::WlRegion, wl_seat::WlSeat,
         wl_surface::WlSurface,
     },
-    Connection, Proxy, QueueHandle,
+    Connection, Dispatch, Proxy, QueueHandle,
+};
+use wayland_protocols::wp::{
+    fractional_scale::v1::client::{
+        wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1,
+        wp_fractional_scale_v1::{self, WpFractionalScaleV1},
+    },
+    viewporter::client::{wp_viewport::WpViewport, wp_viewporter::WpViewporter},
 };
 
 use crate::overlay::{PointerEvent, Surface};
@@ -263,6 +270,27 @@ impl ShmHandler for Events {
     }
 }
 
+impl Dispatch<WpFractionalScaleV1, WlSurface> for Events {
+    fn event(
+        state: &mut Self,
+        _: &WpFractionalScaleV1,
+        event: wp_fractional_scale_v1::Event,
+        wl: &WlSurface,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wp_fractional_scale_v1::Event::PreferredScale { scale } = event {
+            if let Some(surface) = state
+                .surface
+                .as_mut()
+                .filter(|surface| surface.layer.wl_surface() == wl && scale > 0)
+            {
+                surface.preferred_scale = Some(scale);
+            }
+        }
+    }
+}
+
 impl ProvidesRegistryState for Events {
     fn registry(&mut self) -> &mut RegistryState {
         &mut self.registry
@@ -274,6 +302,9 @@ impl ProvidesRegistryState for Events {
 delegate_compositor!(Events);
 delegate_layer!(Events);
 delegate_noop!(Events: ignore WlRegion);
+delegate_noop!(Events: ignore WpFractionalScaleManagerV1);
+delegate_noop!(Events: ignore WpViewporter);
+delegate_noop!(Events: ignore WpViewport);
 delegate_output!(Events);
 delegate_pointer!(Events);
 delegate_registry!(Events);
