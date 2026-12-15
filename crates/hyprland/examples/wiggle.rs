@@ -14,7 +14,7 @@ use tokotoko_hyprland::overlay::Overlay;
 use tokotoko_render::{read_rig, Atlas, Renderer};
 
 fn main() -> Result<()> {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../pets/blob");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../pets/ember");
     let rig = read_rig(&dir)?;
     let mut renderer = Renderer::new(&rig, Atlas::load(&rig, &dir)?)?;
     let pose = PoseState {

@@ -1,7 +1,15 @@
 #[cfg(target_os = "linux")]
 mod app;
 #[cfg(target_os = "linux")]
+mod bubble;
+#[cfg(target_os = "linux")]
+mod peers;
+#[cfg(target_os = "linux")]
+mod reactions;
+#[cfg(target_os = "linux")]
 mod scene;
+#[cfg(target_os = "linux")]
+mod social;
 
 #[cfg(target_os = "linux")]
 fn main() -> anyhow::Result<()> {
@@ -47,8 +55,8 @@ fn main() -> anyhow::Result<()> {
     }
 
     let pet = pet.unwrap_or_else(|| config.pet_path.clone());
-    let pet = if pet == std::path::Path::new("pets/blob") && !pet.exists() {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../pets/blob")
+    let pet = if pet == std::path::Path::new("pets/ember") && !pet.exists() {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../pets/ember")
     } else {
         pet
     };

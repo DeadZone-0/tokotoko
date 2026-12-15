@@ -5,7 +5,7 @@ use tokotoko_render::{contact_sheet, read_rig, Atlas, Renderer};
 
 fn main() -> Result<()> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let dir = root.join("pets/blob");
+    let dir = root.join("pets/ember");
     let rig = read_rig(&dir)?;
     let mut renderer = Renderer::new(&rig, Atlas::load(&rig, &dir)?)?;
     for (index, name) in rig.poses.keys().enumerate() {

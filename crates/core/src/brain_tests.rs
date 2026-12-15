@@ -73,6 +73,134 @@ fn sleeps_then_wakes_near_pointer() {
 }
 
 #[test]
+fn a_nap_ends_without_pointer_input() {
+    let mut brain = Brain::new(
+        1,
+        Behaviour {
+            idle_seconds: [5.0, 5.0],
+            sleep_after_idle: 0.5,
+            nap_seconds: 0.5,
+            ..Behaviour::default()
+        },
+    );
+    let mut pet = Pet::new(Vec2::new(50.0, 20.0));
+    pet.ground = Ground::Ledge {
+        surface: Some(1),
+        rel_x: 50.0,
+    };
+    let ledges = [ledge(1, 0.0, 100.0, 20.0)];
+    for (dt, mode) in [(0.5, Mode::Sleep), (0.25, Mode::Sleep), (0.25, Mode::Idle)] {
+        assert_eq!(brain.decide(dt, &mut pet, &ledges, None, &[]).1, mode);
+    }
+}
+
+#[test]
+fn inspects_an_edge_before_turning_back() {
+    let mut brain = Brain::new(3, Behaviour::default());
+    brain.mode = Mode::Walk;
+    brain.dir = 1;
+    let mut pet = Pet::new(Vec2::new(100.0, 50.0));
+    pet.ground = Ground::Ledge {
+        surface: Some(1),
+        rel_x: 100.0,
+    };
+    let ledges = [ledge(1, 0.0, 100.0, 50.0)];
+    let (intent, mode) = brain.decide(DT, &mut pet, &ledges, None, &[PetEvent::AtEdge { dir: 1 }]);
+    assert_eq!((intent.walk, intent.jump, mode), (0, None, Mode::Lookout));
+    assert_eq!(
+        brain.decide(0.6, &mut pet, &ledges, None, &[]).1,
+        Mode::Lookout
+    );
+    assert_eq!(
+        brain.decide(1.3, &mut pet, &ledges, None, &[]).1,
+        Mode::BackOff
+    );
+    assert_eq!(
+        brain.decide(0.7, &mut pet, &ledges, None, &[]).1,
+        Mode::Walk
+    );
+    assert_eq!(brain.decide(DT, &mut pet, &ledges, None, &[]).0.walk, -1);
+}
+
+#[test]
+fn commits_to_a_higher_ledge_only_while_it_is_reachable() {
+    let ledges = [ledge(1, 0.0, 100.0, 90.0), ledge(2, 60.0, 95.0, 52.0)];
+    for removes_window in [false, true] {
+        let mut brain = Brain::new(3, Behaviour::default());
+        let mut pet = Pet::new(Vec2::new(50.0, 90.0));
+        pet.ground = Ground::Ledge {
+            surface: Some(1),
+            rel_x: 50.0,
+        };
+        brain.ledge_jump = brain.climb(DT, pet.pos, &ledges[0], &ledges, &pet.tuning);
+        assert!(brain.ledge_jump.is_some());
+        brain.mode = Mode::Lookout;
+        brain.remaining = 0.0;
+        assert_eq!(
+            brain.decide(DT, &mut pet, &ledges, None, &[]).1,
+            Mode::Commit
+        );
+        brain.remaining = 0.0;
+        let available = if removes_window {
+            &ledges[..1]
+        } else {
+            &ledges[..]
+        };
+        let (intent, mode) = brain.decide(DT, &mut pet, available, None, &[]);
+        if removes_window {
+            assert_eq!((mode, intent.jump), (Mode::BackOff, None));
+        } else {
+            assert_eq!(mode, Mode::Play);
+            let landed = project_landing(
+                DT,
+                pet.pos,
+                intent.jump.expect("planned hop"),
+                &ledges,
+                &pet.tuning,
+            );
+            assert!(landed.is_some_and(|point| point.y == 52.0));
+        }
+    }
+}
+
+#[test]
+fn plays_or_grooms_on_an_open_perch() {
+    use crate::config::Weights;
+
+    for (play, groom, expected) in [(1.0, 0.0, Mode::Play), (0.0, 1.0, Mode::Groom)] {
+        let mut brain = Brain::new(
+            3,
+            Behaviour {
+                idle_seconds: [0.0, 0.0],
+                weights: Weights {
+                    walk: 0.0,
+                    run: 0.0,
+                    sit: 0.0,
+                    play,
+                    groom,
+                    ..Weights::default()
+                },
+                ..Behaviour::default()
+            },
+        );
+        let mut pet = Pet::new(Vec2::new(50.0, 50.0));
+        pet.ground = Ground::Ledge {
+            surface: Some(1),
+            rel_x: 50.0,
+        };
+        let ledges = [ledge(1, 0.0, 100.0, 50.0)];
+        let (intent, mode) = brain.decide(DT, &mut pet, &ledges, None, &[]);
+        assert_eq!(mode, expected);
+        assert_eq!(
+            intent
+                .jump
+                .is_some_and(|jump| jump.x == 0.0 && jump.y < 0.0),
+            play > 0.0
+        );
+    }
+}
+
+#[test]
 fn brain_intents_are_accepted_by_physics() {
     let ledges = [ledge(1, 0.0, 100.0, 50.0), ledge(2, -100.0, 250.0, 95.0)];
     for seed in 0..12 {

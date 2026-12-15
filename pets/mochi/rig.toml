@@ -1,0 +1,130 @@
+name = "Mochi"
+canvas = [80, 76]
+origin = [40, 66]
+scale = 1
+filter = "nearest"
+hitbox = [21, 20, 38, 46]
+
+parts = [
+    { name = "body", image = "body.png", pivot = [16, 13], attach = [40, 51], z = 2 },
+    { name = "foot_far", parent = "body", image = "foot.png", pivot = [6, 3], attach = [9, 23], z = 1 },
+    { name = "foot_near", parent = "body", image = "foot.png", pivot = [6, 3], attach = [24, 23], z = 3 },
+    { name = "arm_far", parent = "body", image = "paw.png", pivot = [4, 2], attach = [6, 11], z = 3 },
+    { name = "arm_near", parent = "body", image = "paw.png", pivot = [4, 2], attach = [26, 10], z = 4 },
+    { name = "head", parent = "body", image = "head.png", pivot = [19, 22], attach = [17, 8], z = 5 },
+    { name = "ear_far", parent = "head", image = "ear.png", pivot = [5, 17], attach = [11, 8], z = 3, rot = -19 },
+    { name = "ear_near", parent = "head", image = "ear.png", pivot = [5, 17], attach = [27, 7], z = 4, rot = 13 },
+    { name = "eyes", parent = "head", image = { open = "eyes.png", closed = "closed.png", happy = "happy.png", surprised = "surprised.png" }, pivot = [12, 6], attach = [20, 17], z = 6 },
+]
+
+[poses.idle]
+head = { rot = -3 }
+arm_near = { rot = -15 }
+arm_far = { rot = 18 }
+
+[poses.walk]
+body = { rot = 7 }
+arm_near = { rot = -18 }
+arm_far = { rot = 26 }
+
+[poses.run]
+body = { rot = 15, offset = [2, -2] }
+eyes = { variant = "happy" }
+arm_near = { rot = -38, offset = [2, 0] }
+arm_far = { rot = 40, offset = [-1, 0] }
+
+[poses.sit]
+body = { offset = [-1, 4], scale_y = 0.88 }
+head = { rot = -10 }
+arm_near = { rot = 28, offset = [-1, 1] }
+arm_far = { rot = -30, offset = [1, 2] }
+
+[poses.sleep]
+body = { offset = [0, 7], scale_y = 0.73 }
+head = { offset = [4, 7], rot = 17 }
+eyes = { variant = "closed" }
+arm_near = { rot = 51, offset = [-2, 1] }
+arm_far = { rot = -55, offset = [4, 1] }
+ear_near = { rot = 34 }
+ear_far = { rot = -44 }
+
+[poses.curious]
+head = { offset = [3, -2], rot = 12 }
+arm_near = { rot = 16, offset = [0, -2] }
+arm_far = { rot = -11 }
+
+[poses.lookout]
+body = { rot = 12 }
+head = { offset = [3, 4], rot = 19 }
+eyes = { variant = "surprised" }
+arm_near = { rot = -26, offset = [2, 1] }
+arm_far = { rot = 12, offset = [-2, 2] }
+
+[poses.groom]
+body = { offset = [0, 3], scale_y = 0.9 }
+head = { rot = -14, offset = [0, 4] }
+eyes = { variant = "closed" }
+arm_near = { rot = 126, offset = [0, -3] }
+arm_far = { rot = -113, offset = [1, -1] }
+ear_far = { rot = -26 }
+ear_near = { rot = -30 }
+
+[poses.play]
+body = { rot = -12, offset = [0, -5], scale_y = 1.06 }
+head = { rot = 9 }
+foot_near = { rot = -25, offset = [1, -3] }
+foot_far = { rot = 30 }
+eyes = { variant = "happy" }
+arm_near = { rot = -118, offset = [0, -4] }
+arm_far = { rot = 137, offset = [-2, -2] }
+ear_far = { rot = -16 }
+ear_near = { rot = 35 }
+
+[poses.fall]
+body = { rot = -10, offset = [0, -3] }
+foot_near = { rot = -28 }
+foot_far = { rot = 38 }
+eyes = { variant = "surprised" }
+arm_near = { rot = -145, offset = [1, -1] }
+arm_far = { rot = 115, offset = [-2, -5] }
+
+[poses.startled]
+body = { rot = -14, offset = [-1, -4] }
+head = { offset = [0, -3] }
+eyes = { variant = "surprised" }
+arm_near = { rot = -95, offset = [1, -3] }
+arm_far = { rot = 132, offset = [-1, -4] }
+
+[poses.held]
+body = { rot = 12, offset = [0, -4] }
+foot_far = { rot = 14 }
+eyes = { variant = "happy" }
+arm_near = { rot = -35, offset = [1, 1] }
+arm_far = { rot = 28, offset = [-2, 1] }
+
+[poses.landing]
+body = { offset = [0, 7], scale_y = 0.73, scale_x = 1.16 }
+head = { rot = 6 }
+eyes = { variant = "closed" }
+arm_near = { rot = -27, offset = [3, 1] }
+arm_far = { rot = 38, offset = [-3, 2] }
+
+[poses.greet]
+body = { rot = -8, offset = [0, 2] }
+head = { rot = -6, offset = [-2, 0] }
+arm_near = { rot = -145, offset = [2, -3] }
+arm_far = { rot = -20 }
+eyes = { variant = "happy" }
+
+[drives]
+ear_perk = { part = "ear_far", kind = "sine", channel = "rot", params = { freq = 2.3, amp = 12, phase = 0.6 }, active_in = ["greet", "play"] }
+wave_paw = { part = "arm_near", kind = "sine", channel = "rot", params = { freq = 3.7, amp = 19, phase = 0.3 }, active_in = ["greet"] }
+balance_paw = { part = "arm_far", kind = "sine", channel = "rot", params = { freq = 2.4, amp = 11, phase = 1.5 }, active_in = ["held", "lookout", "play"] }
+walk_paws_far = { part = "arm_far", kind = "sine", channel = "rot", params = { freq = 3.2, amp = 19, phase = 3.14 }, active_in = ["walk", "run"] }
+walk_paws_near = { part = "arm_near", kind = "sine", channel = "rot", params = { freq = 3.2, amp = 19, phase = 0 }, active_in = ["walk", "run"] }
+stride_near = { part = "foot_near", kind = "sine", channel = "offset_x", params = { freq = 3.2, amp = 4.0, phase = 0.0 }, active_in = ["walk", "run"] }
+stride_far = { part = "foot_far", kind = "sine", channel = "offset_x", params = { freq = 3.2, amp = 4.0, phase = 3.14159 }, active_in = ["walk", "run"] }
+bob = { part = "body", kind = "sine", channel = "offset_y", params = { freq = 6.4, amp = 1.6, phase = 0.0 }, active_in = ["walk", "run"] }
+scrub = { part = "arm_near", kind = "sine", channel = "rot", params = { freq = 5.0, amp = 17.0, phase = 0.0 }, active_in = ["groom"] }
+breath = { part = "body", kind = "sine", channel = "scale_y", params = { freq = 0.75, amp = 0.04, phase = 0.0 }, active_in = ["idle", "sleep"] }
+ear_twitch = { part = "ear_near", kind = "sine", channel = "rot", params = { freq = 3.5, amp = 11.0, phase = 0.0 }, active_in = ["groom", "lookout"] }

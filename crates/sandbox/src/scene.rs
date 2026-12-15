@@ -204,7 +204,7 @@ pub(crate) fn step_simulation(
             Ground::Air => {
                 motion.vertical_acceleration = scene.pet.tuning.gravity;
                 scene.landing = 0.0;
-                if mode == Mode::Startled {
+                if matches!(mode, Mode::Startled | Mode::Play) {
                     mode
                 } else {
                     Mode::Fall

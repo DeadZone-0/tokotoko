@@ -12,18 +12,18 @@ use calloop::{
     EventLoop, Interest, LoopHandle, Mode as PollMode, PostAction, RegistrationToken,
 };
 use glam::{Affine2, Vec2};
-use tokotoko_core::{
-    brain::Mode,
-    config::Config,
-    geom::Rect,
-    pet::Ground,
-    rig::{Image, Rig},
-};
+use tokotoko_core::{brain::Mode, config::Config, geom::Rect, rig::Rig};
 use tokotoko_hyprland::{ipc::Ipc, overlay::Overlay};
 use tokotoko_render::{read_rig, Atlas, Renderer};
 
-use crate::scene::Scene;
+use crate::{
+    bubble::{Bubble, BAND, MIN_WIDTH},
+    peers::Peers,
+    scene::Scene,
+};
 
+#[path = "frame.rs"]
+mod frame;
 #[path = "world.rs"]
 mod world;
 use world::Pending;
@@ -38,8 +38,11 @@ struct App {
     scene: Scene,
     renderer: Renderer,
     drawn: Option<Vec<(String, Option<String>, Affine2)>>,
+    bubble: Option<Bubble>,
+    flower: Option<Vec2>,
     hitbox: Option<Rect>,
     logical_size: [u32; 2],
+    padding: Vec2,
     buffer_scale: u32,
     next_draw: Instant,
     draw_interval: Duration,
@@ -50,6 +53,7 @@ struct App {
     wayland_source: Option<RegistrationToken>,
     display_retry: Instant,
     ipc: Ipc,
+    peers: Option<Peers>,
     event_source: Option<RegistrationToken>,
     pending: Option<Pending>,
     cursor_source: Option<(RegistrationToken, Instant)>,
@@ -65,7 +69,12 @@ pub(crate) fn run(config: Config, pet: &Path) -> Result<()> {
     let mut rig = read_rig(pet)?;
     rig.scale *= config.scale;
     let renderer = Renderer::new(&rig, Atlas::load(&rig, pet)?)?;
-    let logical_size = [renderer.pixmap().width(), renderer.pixmap().height()];
+    let pet_width = renderer.pixmap().width();
+    let logical_size = [
+        pet_width.max(MIN_WIDTH),
+        renderer.pixmap().height() + 2 * BAND,
+    ];
+    let padding = Vec2::new(((logical_size[0] - pet_width) / 2) as f32, BAND as f32);
     let draw_interval = Duration::from_secs_f64(1.0 / f64::from(config.fps_limit)).max(STEP);
     let mut app = App {
         scene: Scene::new(&config, &rig),
@@ -73,8 +82,11 @@ pub(crate) fn run(config: Config, pet: &Path) -> Result<()> {
         rig,
         config,
         drawn: None,
+        bubble: None,
+        flower: None,
         hitbox: None,
         logical_size,
+        padding,
         buffer_scale: 0,
         next_draw: Instant::now(),
         draw_interval,
@@ -85,6 +97,7 @@ pub(crate) fn run(config: Config, pet: &Path) -> Result<()> {
         wayland_source: None,
         display_retry: Instant::now(),
         ipc: Ipc::connect()?,
+        peers: Peers::new(),
         event_source: None,
         pending: None,
         cursor_source: None,
@@ -145,6 +158,13 @@ impl App {
             self.lose_world(handle, error);
         }
         self.poll_cursor(handle);
+        if let Some(peers) = &mut self.peers {
+            let visible = self.mapped.is_some() && !self.scene.hidden();
+            let now = Instant::now();
+            if let Some(peer) = peers.sample(now, self.scene.presence(now), visible) {
+                self.scene.peer = peer;
+            }
+        }
         if self.overlay.is_none()
             && self.scene.world.is_some()
             && Instant::now() >= self.display_retry
@@ -170,7 +190,8 @@ impl App {
         }
 
         let now = Instant::now();
-        let corner = self.scene.pet.pos - Vec2::from_array(self.rig.origin) * self.rig.scale;
+        let corner =
+            self.scene.pet.pos - Vec2::from_array(self.rig.origin) * self.rig.scale - self.padding;
         let carried = self.target.is_some_and(|(_, previous)| previous != corner);
         let hidden = self.scene.hidden();
         if hidden {
@@ -258,7 +279,7 @@ impl App {
                             .zip(app.mapped)
                             .map(|(local, (_, global))| local + global);
                         for event in events {
-                            app.scene.pointer(event, origin, &app.rig);
+                            app.scene.pointer(event, origin, &app.rig, app.padding);
                         }
                         Ok(PostAction::Continue)
                     }
@@ -280,126 +301,5 @@ impl App {
         self.mapped = None;
         self.target = None;
         self.display_retry = Instant::now() + RECONNECT;
-    }
-
-    fn draw(&mut self, now: Instant) -> Result<()> {
-        let Some(world) = &self.scene.world else {
-            return Ok(());
-        };
-        let feet = self.scene.pet.pos;
-        // Recreating the surface would end Wayland's implicit pointer grab.
-        let active = if self.scene.pet.ground == Ground::Held {
-            self.mapped
-                .and_then(|(id, _)| world.outputs.iter().find(|output| output.id == id))
-        } else {
-            None
-        };
-        let output = active.or_else(|| self.scene.output(world));
-        let Some(output) = output else {
-            self.target = None;
-            return Ok(());
-        };
-        if !self.scene.placed {
-            self.target = None;
-            return Ok(());
-        }
-        let corner = feet - Vec2::from_array(self.rig.origin) * self.rig.scale;
-        self.target = Some((output.id, corner));
-        let scale = self.output_scale(output.id).unwrap_or(120);
-        let resized = self.buffer_scale != scale;
-        if resized {
-            let size = self
-                .logical_size
-                .map(|logical| ((u64::from(logical) * u64::from(scale) + 60) / 120).max(1) as u32);
-            let [w, h] = self.logical_size;
-            self.renderer.resize(
-                size,
-                [
-                    self.rig.scale * size[0] as f32 / w as f32,
-                    self.rig.scale * size[1] as f32 / h as f32,
-                ],
-            )?;
-            self.buffer_scale = scale;
-        }
-
-        let mut parts = self
-            .rig
-            .resolve(self.scene.animator.pose(), self.scene.pet.facing);
-        if self.scene.happy(now) {
-            for part in &mut parts {
-                if let Image::Variants(variants) = &part.part.image {
-                    if let Some(image) = variants.get("happy") {
-                        part.image = image;
-                        part.variant = Some("happy");
-                    }
-                }
-            }
-        }
-        let changed = resized
-            || self.drawn.as_ref().is_none_or(|drawn| {
-                drawn.len() != parts.len()
-                    || drawn
-                        .iter()
-                        .zip(&parts)
-                        .any(|((name, variant, transform), part)| {
-                            name != &part.part.name
-                                || variant.as_deref() != part.variant
-                                || *transform != part.transform
-                        })
-            });
-        if changed {
-            self.drawn = Some(
-                parts
-                    .iter()
-                    .map(|part| {
-                        (
-                            part.part.name.clone(),
-                            part.variant.map(str::to_owned),
-                            part.transform,
-                        )
-                    })
-                    .collect(),
-            );
-            self.renderer.draw(&parts);
-        }
-        let hitbox = self.scene.hitbox(&self.rig);
-        if !changed && self.hitbox == Some(hitbox) {
-            return Ok(());
-        }
-        self.hitbox = Some(hitbox);
-        let overlay = self.overlay.as_mut().context("no wayland connection")?;
-        overlay.set_frame(
-            self.renderer.pixmap(),
-            hitbox,
-            self.rig.scale,
-            self.logical_size,
-        )
-    }
-
-    fn present(&mut self) -> Result<()> {
-        let Some(overlay) = &mut self.overlay else {
-            return Ok(());
-        };
-        let Some((id, corner)) = self.target else {
-            self.mapped = None;
-            if overlay.surface_origin().is_some() {
-                self.scene.lose_pointer();
-                overlay.hide()?;
-            }
-            return Ok(());
-        };
-        let Some(world) = &self.scene.world else {
-            return Ok(());
-        };
-        let Some(output) = world.outputs.iter().find(|output| output.id == id) else {
-            return Ok(());
-        };
-        let monitor = world.monitor_info(id).context("missing output details")?;
-        let output_origin = Vec2::new(output.rect.x, output.rect.y);
-        if let Some(output) = overlay.output_named(&monitor.name) {
-            overlay.present(corner - output_origin, &output)?;
-            self.mapped = Some((id, output_origin));
-        }
-        Ok(())
     }
 }

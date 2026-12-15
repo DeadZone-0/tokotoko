@@ -78,11 +78,16 @@ pub struct Renderer {
     pixmap: Pixmap,
     paint: PixmapPaint,
     scale: [f32; 2],
+    offset: [f32; 2],
 }
 
 impl Renderer {
     pub fn pixmap(&self) -> &Pixmap {
         &self.pixmap
+    }
+
+    pub fn pixmap_mut(&mut self) -> &mut Pixmap {
+        &mut self.pixmap
     }
 
     pub fn new(rig: &Rig, atlas: Atlas) -> Result<Self> {
@@ -105,14 +110,21 @@ impl Renderer {
             pixmap,
             paint,
             scale: [rig.scale; 2],
+            offset: [0.0; 2],
         })
     }
 
-    pub fn resize(&mut self, [width, height]: [u32; 2], scale: [f32; 2]) -> Result<()> {
+    pub fn resize(
+        &mut self,
+        [width, height]: [u32; 2],
+        scale: [f32; 2],
+        offset: [f32; 2],
+    ) -> Result<()> {
         if [self.pixmap.width(), self.pixmap.height()] != [width, height] {
             self.pixmap = Pixmap::new(width, height).context("invalid scaled canvas size")?;
         }
         self.scale = scale;
+        self.offset = offset;
         Ok(())
     }
 
@@ -132,8 +144,8 @@ impl Renderer {
                 x.y * sy,
                 y.x * sx,
                 y.y * sy,
-                origin.x * sx,
-                origin.y * sy,
+                origin.x * sx + self.offset[0],
+                origin.y * sy + self.offset[1],
             );
             self.pixmap
                 .draw_pixmap(0, 0, sprite.as_ref(), &self.paint, transform, None);

@@ -19,6 +19,11 @@ pub enum Mode {
     Startled,
     Curious,
     Landing,
+    Play,
+    Groom,
+    Lookout,
+    Commit,
+    BackOff,
 }
 
 impl Mode {
@@ -34,6 +39,11 @@ impl Mode {
             Self::Startled => "startled",
             Self::Curious => "curious",
             Self::Landing => "landing",
+            Self::Play => "play",
+            Self::Groom => "groom",
+            Self::Lookout => "lookout",
+            Self::Commit => "commit",
+            Self::BackOff => "back_off",
         }
     }
 }
@@ -49,6 +59,7 @@ pub struct Brain {
     previous_pointer: Option<Vec2>,
     pointer_near: bool,
     startle_wait: f32,
+    ledge_jump: Option<(Vec2, Vec2)>,
 }
 
 impl Brain {
@@ -64,12 +75,13 @@ impl Brain {
             previous_pointer: None,
             pointer_near: false,
             startle_wait: 0.0,
+            ledge_jump: None,
         };
         brain.idle();
         brain
     }
 
-    pub fn wake_for_pointer(&mut self) {
+    pub fn wake(&mut self) {
         if self.mode == Mode::Sleep {
             self.idle_elapsed = 0.0;
             self.pointer_near = false;
@@ -102,7 +114,7 @@ impl Brain {
             return (intent, self.mode);
         }
         let Some((support, feet)) = pet.support(ledges) else {
-            if self.mode != Mode::Startled || self.remaining <= 0.0 {
+            if !matches!(self.mode, Mode::Startled | Mode::Play) || self.remaining <= 0.0 {
                 self.mode = Mode::Fall;
             }
             self.idle_elapsed = 0.0;
@@ -116,7 +128,7 @@ impl Brain {
         }) {
             self.mode = Mode::Landing;
             self.remaining = self.config.landing_seconds;
-        } else if matches!(self.mode, Mode::Fall | Mode::Held)
+        } else if matches!(self.mode, Mode::Fall | Mode::Held | Mode::Play)
             || (matches!(self.mode, Mode::Landing | Mode::Startled) && self.remaining <= 0.0)
         {
             self.idle();
@@ -131,7 +143,7 @@ impl Brain {
         self.pointer_near = near;
         let moved = movement > 0.5;
         if self.mode == Mode::Sleep {
-            if !near || !moved {
+            if self.remaining > 0.0 && (!near || !moved) {
                 return (intent, self.mode);
             }
             self.idle_elapsed = 0.0;
@@ -164,6 +176,7 @@ impl Brain {
             self.idle_elapsed += dt;
             if self.idle_elapsed >= self.config.sleep_after_idle {
                 self.mode = Mode::Sleep;
+                self.remaining = self.config.nap_seconds;
                 return (intent, self.mode);
             }
         }
@@ -187,15 +200,100 @@ impl Brain {
             return (intent, self.mode);
         }
 
+        if matches!(self.mode, Mode::Lookout | Mode::Commit | Mode::BackOff) {
+            if self.remaining > 0.0 {
+                return (intent, self.mode);
+            }
+            match self.mode {
+                Mode::Lookout => {
+                    let edge = if self.dir > 0 { support.x1 } else { support.x0 };
+                    if self.ledge_jump.is_none() && (feet.x - edge).abs() <= pet.tuning.edge_margin
+                    {
+                        self.ledge_jump = self
+                            .leave_edge(dt, feet, ledges, &pet.tuning, pet.tuning.walk_speed)
+                            .and_then(|velocity| {
+                                Some((
+                                    velocity,
+                                    project_landing(dt, feet, velocity, ledges, &pet.tuning)?,
+                                ))
+                            });
+                    }
+                    self.mode = if self.ledge_jump.is_some() {
+                        Mode::Commit
+                    } else {
+                        Mode::BackOff
+                    };
+                    self.remaining = 0.65;
+                }
+                Mode::Commit => {
+                    let jump = self.ledge_jump.take().filter(|(velocity, target)| {
+                        project_landing(dt, feet, *velocity, ledges, &pet.tuning)
+                            .is_some_and(|landing| landing.distance_squared(*target) <= 100.0)
+                    });
+                    if let Some((velocity, _)) = jump {
+                        intent.jump = Some(velocity);
+                        self.mode = Mode::Play;
+                        self.remaining = 1.0;
+                    } else {
+                        self.mode = Mode::BackOff;
+                        self.remaining = 0.65;
+                    }
+                }
+                _ => {
+                    self.dir = -self.dir;
+                    self.mode = Mode::Walk;
+                    self.remaining = self.config.walk_seconds;
+                }
+            }
+            return (intent, self.mode);
+        }
+
         if self.remaining <= 0.0 {
             if self.mode == Mode::Idle {
                 let weights = self.config.weights;
-                match self.pick([weights.walk, weights.run, weights.sit]) {
+                if weights.hop > 0.0 && self.rng.u8(0..3) == 0 {
+                    if let Some((velocity, landing)) =
+                        self.climb(dt, feet, support, ledges, &pet.tuning)
+                    {
+                        self.dir = if velocity.x < 0.0 { -1 } else { 1 };
+                        pet.facing = if self.dir < 0 {
+                            Facing::Left
+                        } else {
+                            Facing::Right
+                        };
+                        self.ledge_jump = Some((velocity, landing));
+                        self.mode = Mode::Lookout;
+                        self.remaining = self.span([0.9, 1.8]);
+                        return (intent, self.mode);
+                    }
+                }
+                let up = (2.0 * pet.tuning.gravity * 18.0).sqrt();
+                let play = if feet.x - support.x0 >= 6.0
+                    && support.x1 - feet.x >= 6.0
+                    && up.is_finite()
+                    && up > pet.tuning.gravity * dt
+                {
+                    weights.play
+                } else {
+                    0.0
+                };
+                match self.pick(&[weights.walk, weights.run, weights.sit, play, weights.groom]) {
                     Some(0) => self.start_walk(Mode::Walk, self.config.walk_seconds),
                     Some(1) => self.start_walk(Mode::Run, self.config.run_seconds),
-                    Some(_) => {
+                    Some(2) => {
                         self.mode = Mode::Sit;
                         self.remaining = self.span(self.config.sit_seconds);
+                    }
+                    Some(3) => {
+                        self.mode = Mode::Play;
+                        self.remaining = 0.6;
+                        self.idle_elapsed = 0.0;
+                        intent.jump = Some(Vec2::new(0.0, -up));
+                        return (intent, self.mode);
+                    }
+                    Some(_) => {
+                        self.mode = Mode::Groom;
+                        self.remaining = 1.1;
                     }
                     None => self.idle(),
                 }
@@ -206,21 +304,18 @@ impl Brain {
 
         if matches!(self.mode, Mode::Walk | Mode::Run) {
             intent.run = self.mode == Mode::Run;
-            let speed = if intent.run {
-                pet.tuning.run_speed
-            } else {
-                pet.tuning.walk_speed
-            };
             for event in events {
                 match *event {
                     PetEvent::AtEdge { dir } if dir == self.dir => {
                         let edge = if dir > 0 { support.x1 } else { support.x0 };
                         if (feet.x - edge).abs() <= pet.tuning.edge_margin {
-                            intent.jump = self.leave_edge(dt, feet, ledges, &pet.tuning, speed);
+                            pet.facing = if dir < 0 { Facing::Left } else { Facing::Right };
+                            self.mode = Mode::Lookout;
+                            self.ledge_jump = None;
+                            self.remaining = self.span([0.9, 1.8]);
+                            return (Intent::default(), self.mode);
                         }
-                        if intent.jump.is_none() {
-                            self.dir = -dir;
-                        }
+                        self.dir = -dir;
                         break;
                     }
                     PetEvent::HitWall => {
@@ -230,13 +325,40 @@ impl Brain {
                     _ => {}
                 }
             }
-            if intent.jump.is_some() {
-                self.mode = Mode::Fall;
-            } else {
-                intent.walk = self.dir;
-            }
+            intent.walk = self.dir;
         }
         (intent, self.mode)
+    }
+
+    fn climb(
+        &self,
+        dt: f32,
+        feet: Vec2,
+        support: &Ledge,
+        ledges: &[Ledge],
+        tuning: &Tuning,
+    ) -> Option<(Vec2, Vec2)> {
+        ledges
+            .iter()
+            .filter_map(|ledge| {
+                let rise = feet.y - ledge.y;
+                let left = (ledge.x0 + 3.0).max(support.x0);
+                let right = (ledge.x1 - 3.0).min(support.x1);
+                if rise < 12.0 || left > right {
+                    return None;
+                }
+                let target = Vec2::new(feet.x.clamp(left, right), ledge.y);
+                let velocity = hop_velocity(target - feet, dt, tuning, &self.config)?;
+                let landing = project_landing(dt, feet, velocity, ledges, tuning)?;
+                (landing.y == ledge.y
+                    && ledge.x0.max(support.x0) <= landing.x
+                    && landing.x <= ledge.x1.min(support.x1))
+                .then_some((velocity, landing))
+            })
+            .min_by(|(_, a), (_, b)| {
+                feet.distance_squared(*a)
+                    .total_cmp(&feet.distance_squared(*b))
+            })
     }
 
     fn leave_edge(
@@ -278,7 +400,7 @@ impl Brain {
                     .then_some(jump)
             });
         }
-        match self.pick([
+        match self.pick(&[
             weights.turn,
             if can_drop { weights.drop } else { 0.0 },
             if hop.is_some() { weights.hop } else { 0.0 },
@@ -305,10 +427,10 @@ impl Brain {
         low + self.rng.f32() * (high - low)
     }
 
-    fn pick(&mut self, weights: [f32; 3]) -> Option<usize> {
+    fn pick(&mut self, weights: &[f32]) -> Option<usize> {
         let total: f64 = weights.iter().copied().map(f64::from).sum();
         let mut roll = self.rng.f64() * total;
-        for (index, weight) in weights.into_iter().map(f64::from).enumerate() {
+        for (index, weight) in weights.iter().copied().map(f64::from).enumerate() {
             if roll < weight {
                 return Some(index);
             }

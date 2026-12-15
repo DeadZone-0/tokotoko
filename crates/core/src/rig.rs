@@ -161,6 +161,26 @@ impl Rig {
                 .entry(mode.to_owned())
                 .or_insert_with(|| mode.to_owned());
         }
+        for (mode, fallback) in [
+            ("play", "startled"),
+            ("groom", "sit"),
+            ("lookout", "curious"),
+            ("greet", "curious"),
+            ("commit", "lookout"),
+            ("back_off", "lookout"),
+        ] {
+            if !rig.modes.contains_key(mode) {
+                let pose = if rig.poses.contains_key(mode) {
+                    mode.to_owned()
+                } else {
+                    rig.modes
+                        .get(fallback)
+                        .cloned()
+                        .unwrap_or_else(|| fallback.to_owned())
+                };
+                rig.modes.insert(mode.to_owned(), pose);
+            }
+        }
         Ok(rig)
     }
 
