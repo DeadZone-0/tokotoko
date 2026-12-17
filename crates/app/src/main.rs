@@ -1,5 +1,7 @@
-#[cfg(target_os = "linux")]
+c#[cfg(target_os = "linux")]
 mod app;
+#[cfg(target_os = "linux")]
+mod backend;
 #[cfg(target_os = "linux")]
 mod bubble;
 #[cfg(target_os = "linux")]
@@ -15,19 +17,19 @@ mod social;
 fn main() -> anyhow::Result<()> {
     use anyhow::{ensure, Context};
     use std::{convert::Infallible, path::PathBuf};
-    use tokotoko_core::{brain::Mode, ledge::ledges};
-    use tokotoko_hyprland::ipc::Ipc;
+    use tokotoko_core::ledge::ledges;
 
     let mut args = pico_args::Arguments::from_env();
     let list = args.contains("--list-windows");
     let verbose = args.contains("--verbose");
+    let backend: Option<String> = args.opt_value_from_str("--backend")?;
     let pet =
         args.opt_value_from_os_str("--pet", |path| Ok::<_, Infallible>(PathBuf::from(path)))?;
     let config =
         args.opt_value_from_os_str("--config", |path| Ok::<_, Infallible>(PathBuf::from(path)))?;
     ensure!(
         args.finish().is_empty(),
-        "usage: perch [--pet <dir>] [--config <path>] [--list-windows] [--verbose]"
+        "usage: perch [--pet <dir>] [--config <path>] [--list-windows] [--verbose] [--backend <name>]"
     );
 
     log::set_logger(&Stderr).map_err(|error| anyhow::anyhow!("{error}"))?;
@@ -37,9 +39,10 @@ fn main() -> anyhow::Result<()> {
         log::LevelFilter::Warn
     });
     let config = read_config(config.as_deref())?;
+    let backend = backend::Kind::select(backend.as_deref())?;
     if list {
-        let world = Ipc::connect()?
-            .poll(Mode::Idle, &config.ignore_window_classes)?
+        let world = backend
+            .list(&config.ignore_window_classes)?
             .context("no hyprland world")?;
         println!("surfaces");
         for surface in &world.surfaces {
@@ -60,7 +63,7 @@ fn main() -> anyhow::Result<()> {
     } else {
         pet
     };
-    app::run(config, &pet)
+    app::run(config, &pet, backend)
 }
 
 #[cfg(target_os = "linux")]

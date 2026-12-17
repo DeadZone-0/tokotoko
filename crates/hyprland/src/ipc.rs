@@ -71,13 +71,23 @@ pub struct Ipc {
 impl Ipc {
     pub fn connect() -> Result<Self> {
         let runtime = env::var_os("XDG_RUNTIME_DIR").context("XDG_RUNTIME_DIR is unset")?;
-        let signature = env::var("HYPRLAND_INSTANCE_SIGNATURE")
-            .context("HYPRLAND_INSTANCE_SIGNATURE is unset")?;
-        let dir = PathBuf::from(runtime).join("hypr").join(signature);
-        let display = instance_display(&dir).or_else(|| {
-            let display = env::var_os("WAYLAND_DISPLAY")?;
-            Some(Path::new(&display).file_name()?.to_str()?.to_owned())
-        });
+        let root = PathBuf::from(runtime).join("hypr");
+        let signature =
+            env::var_os("HYPRLAND_INSTANCE_SIGNATURE").filter(|value| !value.is_empty());
+        let display = env::var_os("WAYLAND_DISPLAY").unwrap_or_else(|| "wayland-0".into());
+        let display = Path::new(&display)
+            .file_name()
+            .and_then(|name| name.to_str());
+        let dir = match signature {
+            Some(signature) => root.join(signature),
+            None => fs::read_dir(&root)
+                .with_context(|| format!("read {}", root.display()))?
+                .filter_map(Result::ok)
+                .map(|entry| entry.path())
+                .find(|dir| display.is_some() && instance_display(dir).as_deref() == display)
+                .context("no hyprland instance for this wayland display")?,
+        };
+        let display = instance_display(&dir).or_else(|| display.map(str::to_owned));
         let mut ipc = Self {
             dir,
             display,
@@ -491,7 +501,7 @@ fn world(monitors: &[Monitor], clients: &[Client], ignore_classes: &[String]) ->
     World {
         outputs: monitors.into_iter().map(|(_, output)| output).collect(),
         surfaces: surfaces
-            .into_iter()
+c            .into_iter()
             .enumerate()
             .map(|(z, (_, mut surface))| {
                 surface.z = z as u32;

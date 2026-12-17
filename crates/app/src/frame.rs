@@ -1,34 +1,39 @@
-use std::time::Instant;
+cccccuse std::time::Instant;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use glam::{Affine2, Vec2};
 use tiny_skia::{FillRule, Paint, PathBuilder, Pixmap, Transform};
 use tokotoko_core::{geom::Rect, pet::Ground, rig::Image};
 
 use super::App;
-use crate::{bubble::Bubble, social::Activity};
+use crate::{
+    backend::{Frame, Origin},
+    bubble::Bubble,
+    social::Activity,
+};
 
 impl App {
-    pub(super) fn draw(&mut self, now: Instant) -> Result<()> {
+    pub(super) fn draw(&mut self, now: Instant) -> Result<bool> {
         let Some(world) = &self.scene.world else {
-            return Ok(());
+            return Ok(false);
         };
         let feet = self.scene.pet.pos;
         // Recreating the surface would end Wayland's implicit pointer grab.
         let active = if self.scene.pet.ground == Ground::Held {
-            self.mapped
-                .and_then(|(id, _)| world.outputs.iter().find(|output| output.id == id))
+            self.backend
+                .mapped_output()
+                .and_then(|id| world.outputs.iter().find(|output| output.id == id))
         } else {
             None
         };
         let output = active.or_else(|| self.scene.output(world));
         let Some(output) = output else {
             self.target = None;
-            return Ok(());
+            return Ok(false);
         };
         if !self.scene.placed {
             self.target = None;
-            return Ok(());
+            return Ok(false);
         }
         let corner = feet - Vec2::from_array(self.rig.origin) * self.rig.scale - self.padding;
         let speech = self.scene.speech(now);
@@ -183,43 +188,39 @@ impl App {
         hitbox.x += self.padding.x / self.rig.scale;
         hitbox.y += self.padding.y / self.rig.scale;
         if !redraw && self.hitbox == Some(hitbox) {
-            return Ok(());
+            return Ok(false);
         }
         self.hitbox = Some(hitbox);
-        let overlay = self.overlay.as_mut().context("no wayland connection")?;
-        overlay.set_frame(
-            self.renderer.pixmap(),
-            hitbox,
-            self.rig.scale,
-            self.logical_size,
-        )
+        Ok(true)
     }
-
-    pub(super) fn present(&mut self) -> Result<()> {
-        let Some(overlay) = &mut self.overlay else {
-            return Ok(());
-        };
-        let Some((id, corner)) = self.target else {
-            self.mapped = None;
-            if overlay.surface_origin().is_some() {
+    pub(super) fn present(&mut self, changed: bool) -> Result<()> {
+        let placement = self.target.and_then(|(id, corner)| {
+            let world = self.scene.world.as_ref()?;
+            let output = world.outputs.iter().find(|output| output.id == id)?;
+            let display = world.monitor_info(id)?;
+            let hitbox = self.hitbox?;
+            Some((display, output.rect, corner, hitbox))
+        });
+        let Some((display, output, corner, hitbox)) = placement else {
+            if self.backend.mapped_output().is_some() {
                 self.scene.lose_pointer();
-                overlay.hide()?;
             }
-            return Ok(());
+            return self.backend.set_visible(false);
         };
-        let Some(world) = &self.scene.world else {
-            return Ok(());
-        };
-        let Some(output) = world.outputs.iter().find(|output| output.id == id) else {
-            return Ok(());
-        };
-        let monitor = world.monitor_info(id).context("missing output details")?;
-        let output_origin = Vec2::new(output.rect.x, output.rect.y);
-        if let Some(output) = overlay.output_named(&monitor.name) {
-            overlay.present(corner - output_origin, &output)?;
-            self.mapped = Some((id, output_origin));
-        }
-        Ok(())
+        self.backend.set_visible(true)?;
+        self.backend.present(
+            changed.then(|| Frame {
+                pixmap: self.renderer.pixmap(),
+                canvas_scale: self.rig.scale,
+                logical_size: self.logical_size,
+            }),
+            Origin {
+                display,
+                output_origin: Vec2::new(output.x, output.y),
+                global: corner,
+            },
+            hitbox,
+        )
     }
 }
 

@@ -2,7 +2,7 @@
 
 tokotoko is a desktop pet written in Rust. It walks along the top edges of open windows in Hyprland.
 
-Run it from the checkout with `cargo run -p tokotoko-app`. Use `-- --pet pets/<name>` to select a pack, or `-- --list-windows` to print surfaces and ledges.
+Run it from the checkout with `cargo run -p tokotoko-app`. Select a pack with `-- --pet pets/<name>`, list surfaces and ledges with `-- --list-windows`, or select Hyprland explicitly with `-- --backend hyprland`.
 
 Hover to say hello, click for a little boing, or right-click for a flip. You can pick the pet up with a left-button drag. It also grooms itself, hops for fun, and peeks over ledges.
 

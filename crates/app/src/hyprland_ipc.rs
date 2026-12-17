@@ -1,21 +1,30 @@
-use std::{
+cccuse std::{
     io::{ErrorKind, Read},
     os::unix::net::UnixStream,
+    time::{Duration, Instant},
+};
+
+use anyhow::{Context, Result};
+use calloop::{
+    generic::Generic, Interest, LoopHandle, Mode as PollMode, PostAction, RegistrationToken,
 };
 use tokotoko_hyprland::ipc::{cursor_position, COMMAND_TIMEOUT};
 
-use super::*;
+use super::HyprlandState;
+use crate::backend::{BackendEvent, Pointer};
+
+const CURSOR_POLL: Duration = Duration::from_nanos(8_333_333);
 
 pub(super) struct Pending {
-    since: Instant,
+    pub(super) since: Instant,
     tokens: Vec<RegistrationToken>,
     clients: Option<Vec<u8>>,
     monitors: Option<Vec<u8>>,
     need_monitors: bool,
 }
 
-impl App {
-    pub(super) fn refresh_world(&mut self, handle: &LoopHandle<'_, App>) -> Result<()> {
+impl HyprlandState {
+    pub(super) fn refresh_world(&mut self, handle: &LoopHandle<'_, HyprlandState>) -> Result<()> {
         if let Some(error) = self.ipc_error.take() {
             return Err(error);
         }
@@ -25,12 +34,13 @@ impl App {
                 if let Some(world) = self.ipc.finish_world(
                     pending.clients.as_deref().context("no client reply")?,
                     pending.monitors.as_deref(),
-                    &self.config.ignore_window_classes,
-                )? {
-                    if self.scene.world.is_none() {
+                    &self.ignore_classes,
+                )c
+                    if !self.has_world {
                         log::debug!("world connected with {} outputs", world.outputs.len());
                     }
-                    self.scene.set_world(world, self.config.floor);
+                    self.events.push(BackendEvent::World(Some(world.into())));
+                    self.has_world = true;
                     self.offline = false;
                 }
             } else {
@@ -42,16 +52,16 @@ impl App {
             }
         }
 
-        let requests = self.ipc.request_world(self.poll_mode())?;
+        let requests = self.ipc.request_world(self.mode)?;
         if self.event_source.is_none() {
             if let Some(fd) = self.ipc.event_fd() {
                 self.event_source = Some(handle.insert_source(
                     Generic::new(fd.try_clone_to_owned()?, Interest::READ, PollMode::Level),
-                    |_, _, app| match app.ipc.read_events() {
+                    |_, _, state| match state.ipc.read_events() {
                         Ok(()) => Ok(PostAction::Continue),
                         Err(error) => {
-                            app.ipc_error = Some(error);
-                            app.event_source = None;
+                            state.ipc_error = Some(error);
+                            state.event_source = None;
                             Ok(PostAction::Remove)
                         }
                     },
@@ -83,9 +93,9 @@ impl App {
         Ok(())
     }
 
-    pub(super) fn poll_cursor(&mut self, handle: &LoopHandle<'_, App>) {
+    pub(super) fn poll_cursor(&mut self, handle: &LoopHandle<'_, HyprlandState>) {
         let now = Instant::now();
-        let pressed = self.scene.press_started().is_some();
+        let pressed = self.pressed;
         if let Some((token, since)) = self.cursor_source {
             if pressed && now - since < COMMAND_TIMEOUT {
                 return;
@@ -96,7 +106,7 @@ impl App {
         if !pressed || now < self.next_cursor {
             return;
         }
-        self.next_cursor = now + STEP;
+        self.next_cursor = now + CURSOR_POLL;
         let Ok(socket) = self.ipc.request_cursor() else {
             return;
         };
@@ -106,15 +116,17 @@ impl App {
         let mut bytes = Vec::new();
         if let Ok(token) = handle.insert_source(
             Generic::new(socket, Interest::READ, PollMode::Level),
-            move |_, socket, app| match (&**socket).read_to_end(&mut bytes) {
+            move |_, socket, state| match (&**socket).read_to_end(&mut bytes) {
                 Err(error) if error.kind() == ErrorKind::WouldBlock => Ok(PostAction::Continue),
                 result => {
                     if result.is_ok() {
                         if let Ok(position) = cursor_position(&bytes) {
-                            app.scene.drag_to(position, now);
+                            state
+                                .events
+                                .push(BackendEvent::Pointer(Pointer::Drag(position, now)));
                         }
                     }
-                    app.cursor_source = None;
+                    state.cursor_source = None;
                     Ok(PostAction::Remove)
                 }
             },
@@ -123,7 +135,11 @@ impl App {
         }
     }
 
-    pub(super) fn lose_world(&mut self, handle: &LoopHandle<'_, App>, error: anyhow::Error) {
+    pub(super) fn lose_world(
+        &mut self,
+        handle: &LoopHandle<'_, HyprlandState>,
+        error: anyhow::Error,
+    ) {
         if !self.offline {
             log::warn!("hyprland ipc disconnected: {error:#}");
         }
@@ -137,14 +153,13 @@ impl App {
                 handle.remove(token);
             }
         }
-        self.scene.world = None;
-        self.scene.lose_pointer();
-        self.target = None;
+        self.has_world = false;
+        self.events.push(BackendEvent::World(None));
     }
 }
 
 fn watch_reply(
-    handle: &LoopHandle<'_, App>,
+    handle: &LoopHandle<'_, HyprlandState>,
     socket: UnixStream,
     monitors: bool,
 ) -> Result<RegistrationToken> {
@@ -152,8 +167,8 @@ fn watch_reply(
     let mut bytes = Vec::new();
     Ok(handle.insert_source(
         Generic::new(socket, Interest::READ, PollMode::Level),
-        move |_, socket, app| {
-            let Some(pending) = &mut app.pending else {
+        move |_, socket, state| {
+            let Some(pending) = &mut state.pending else {
                 return Ok(PostAction::Remove);
             };
             match (&**socket).read_to_end(&mut bytes) {
@@ -168,7 +183,7 @@ fn watch_reply(
                 }
                 Err(error) if error.kind() == ErrorKind::WouldBlock => Ok(PostAction::Continue),
                 Err(error) => {
-                    app.ipc_error =
+                    state.ipc_error =
                         Some(anyhow::Error::new(error).context("read hyprland command reply"));
                     Ok(PostAction::Remove)
                 }

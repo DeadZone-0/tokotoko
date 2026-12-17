@@ -1540,6 +1540,7 @@ dependencies = [
  "tokotoko-core",
  "tokotoko-hyprland",
  "tokotoko-render",
+ "tokotoko-wayland",
 ]
 
 [[package]]
@@ -1561,12 +1562,7 @@ dependencies = [
  "glam",
  "serde",
  "serde_json",
- "smithay-client-toolkit",
- "tiny-skia 0.12.0",
  "tokotoko-core",
- "tokotoko-render",
- "wayland-client",
- "wayland-protocols",
 ]
 
 [[package]]
@@ -1590,6 +1586,20 @@ dependencies = [
  "tokotoko-core",
  "tokotoko-render",
  "winit",
+]
+
+[[package]]
+name = "tokotoko-wayland"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "glam",
+ "smithay-client-toolkit",
+ "tiny-skia 0.12.0",
+ "tokotoko-core",
+ "tokotoko-render",
+ "wayland-client",
+ "wayland-protocols",
 ]
 
 [[package]]

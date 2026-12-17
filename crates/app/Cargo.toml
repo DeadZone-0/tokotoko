@@ -19,3 +19,4 @@ tiny-skia = "0.12"
 tokotoko-core = { path = "../core" }
 tokotoko-hyprland = { path = "../hyprland" }
 tokotoko-render = { path = "../render" }
+tokotoko-wayland = { path = "../wayland" }

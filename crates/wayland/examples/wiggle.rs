@@ -10,8 +10,8 @@ use tokotoko_core::{
     geom::Rect,
     rig::{Facing, PoseState},
 };
-use tokotoko_hyprland::overlay::Overlay;
 use tokotoko_render::{read_rig, Atlas, Renderer};
+use tokotoko_wayland::overlay::Overlay;
 
 fn main() -> Result<()> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../pets/ember");
