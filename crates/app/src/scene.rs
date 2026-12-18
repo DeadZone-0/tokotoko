@@ -1,4 +1,4 @@
-cuse std::{
+use std::{
     hash::{DefaultHasher, Hash, Hasher},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -333,7 +333,7 @@ impl Scene {
             .find_map(|event| match event {
                 PetEvent::Landed { impact } => Some(*impact),
                 _ => None,
-c            })
+            })
             .unwrap_or(0.0);
         if stepped_off && self.pet.ground == Ground::Air && self.cue(now) != Some(Cue::LostPerch) {
             self.say(Cue::Fall, now);
@@ -629,4 +629,3 @@ c            })
         Rect::new(min.x, min.y, w * squash.x, h * squash.y)
     }
 }
-cc

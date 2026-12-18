@@ -1,4 +1,4 @@
-ccuse std::{
+use std::{
     env,
     time::{Duration, Instant},
 };
@@ -14,6 +14,8 @@ use tokotoko_core::{
 
 #[path = "hyprland.rs"]
 mod hyprland;
+#[path = "kde.rs"]
+mod kde;
 
 #[derive(PartialEq)]
 pub(crate) struct World {
@@ -26,7 +28,7 @@ pub(crate) struct World {
 pub(crate) struct Display {
     pub id: u32,
     pub name: String,
-    pub scale: u3cc
+    pub scale: u32,
     pub fullscreen: bool,
     pub workspace: String,
 }
@@ -74,36 +76,43 @@ pub(crate) trait Backend {
 
 pub(crate) enum Kind {
     Hyprland,
+    Kde,
 }
 
 impl Kind {
     pub(crate) fn select(explicit: Option<&str>) -> Result<Self> {
         match explicit {
-            Some("hyprland") => Ok(Self::Hyprland),
-            Some(name) => anyhow::bail!("unknown backend {name:?} (use --backend hyprland)"),
-            None if env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some_and(|s| !s.is_empty())
-                || env::var("XDG_CURRENT_DESKTOP").is_ok_and(|desktops| {
-                    desktops
-                        .split(':')
-                        .any(|name| name.eq_ignore_ascii_case("hyprland"))
-                }) =>
-            {
-                Ok(Self::Hyprland)
-            }
-            None => anyhow::bail!("could not detect a backend (use --backend hyprland)"),
+            Some("hyprland") => return Ok(Self::Hyprland),
+            Some("kde") => return Ok(Self::Kde),
+            Some(name) => anyhow::bail!("unknown backend {name:?} (use hyprland or kde)"),
+            None => {}
         }
+        if env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some_and(|s| !s.is_empty()) {
+            return Ok(Self::Hyprland);
+        }
+        let desktops = env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+        for name in desktops.split(':') {
+            if name.eq_ignore_ascii_case("hyprland") {
+                return Ok(Self::Hyprland);
+            }
+            if name.eq_ignore_ascii_case("kde") || name.eq_ignore_ascii_case("plasma") {
+                return Ok(Self::Kde);
+            }
+        }
+        anyhow::bail!("could not detect a backend (use --backend hyprland or --backend kde)")
     }
 
     pub(crate) fn connect(self, ignore_classes: Vec<String>) -> Result<Box<dyn Backend>> {
         match self {
             Self::Hyprland => Ok(Box::new(hyprland::Hyprland::connect(ignore_classes)?)),
+            Self::Kde => Ok(Box::new(kde::Kde::connect(ignore_classes)?)),
         }
     }
 
     pub(crate) fn list(self, ignore_classes: &[String]) -> Result<Option<World>> {
         match self {
             Self::Hyprland => hyprland::list(ignore_classes),
+            Self::Kde => kde::list(ignore_classes),
         }
     }
 }
-cc

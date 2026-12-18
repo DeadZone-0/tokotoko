@@ -16,7 +16,7 @@ impl Activity {
     pub(crate) const ALL: [Self; 3] = [Self::Sit, Self::Flower, Self::Dance];
 
     fn length(self) -> u64 {
-cc        match self {
+        match self {
             Self::Sit => 5200,
             Self::Flower => 4200,
             Self::Dance => 4600,
@@ -167,4 +167,3 @@ mod tests {
         assert!(left.plan.is_none());
     }
 }
-ccc

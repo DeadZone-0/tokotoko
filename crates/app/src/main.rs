@@ -1,4 +1,4 @@
-c#[cfg(target_os = "linux")]
+#[cfg(target_os = "linux")]
 mod app;
 #[cfg(target_os = "linux")]
 mod backend;
@@ -43,7 +43,7 @@ fn main() -> anyhow::Result<()> {
     if list {
         let world = backend
             .list(&config.ignore_window_classes)?
-            .context("no hyprland world")?;
+            .context("backend returned no window snapshot")?;
         println!("surfaces");
         for surface in &world.surfaces {
             println!("id={} z={} {:?}", surface.id, surface.z, surface.rect);
@@ -114,6 +114,6 @@ impl log::Log for Stderr {
 
 #[cfg(not(target_os = "linux"))]
 fn main() {
-    eprintln!("perch requires hyprland on linux");
+    eprintln!("perch requires hyprland or kde plasma on linux");
     std::process::exit(1);
 }

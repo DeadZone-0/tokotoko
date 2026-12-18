@@ -20,3 +20,4 @@ tokotoko-core = { path = "../core" }
 tokotoko-hyprland = { path = "../hyprland" }
 tokotoko-render = { path = "../render" }
 tokotoko-wayland = { path = "../wayland" }
+tokotoko-kde = { path = "../kde" }

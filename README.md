@@ -1,8 +1,10 @@
 # tokotoko
 
-tokotoko is a desktop pet written in Rust. It walks along the top edges of open windows in Hyprland.
+tokotoko is a desktop pet written in Rust. It walks along the top edges of open windows in Hyprland and KDE Plasma on Wayland.
 
-Run it from the checkout with `cargo run -p tokotoko-app`. Select a pack with `-- --pet pets/<name>`, list surfaces and ledges with `-- --list-windows`, or select Hyprland explicitly with `-- --backend hyprland`.
+Run it from the checkout with `cargo run -p tokotoko-app`. Pick a pet pack with `-- --pet pets/<name>` or list surfaces and ledges with `-- --list-windows`. Choose a backend with `-- --backend hyprland` or `-- --backend kde`.
+
+On Plasma 6, Perch loads its KWin script on startup and unloads it on exit.
 
 Hover to say hello, click for a little boing, or right-click for a flip. You can pick the pet up with a left-button drag. It also grooms itself, hops for fun, and peeks over ledges.
 

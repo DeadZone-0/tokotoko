@@ -1,4 +1,4 @@
-cccuse std::{
+use std::{
     io::{ErrorKind, Read},
     os::unix::net::UnixStream,
     time::{Duration, Instant},
@@ -35,7 +35,7 @@ impl HyprlandState {
                     pending.clients.as_deref().context("no client reply")?,
                     pending.monitors.as_deref(),
                     &self.ignore_classes,
-                )c
+                )? {
                     if !self.has_world {
                         log::debug!("world connected with {} outputs", world.outputs.len());
                     }

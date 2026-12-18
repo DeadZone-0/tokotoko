@@ -1,0 +1,10 @@
+{
+  "desktop": "desktop-b",
+  "outputs": [
+    {"name": "DP-1", "scale": 1, "rect": [0, 0, 1920, 1080], "work": [-10, 10, 1940, 1070], "fullscreen": false},
+    {"name": "DP-2", "scale": 1.5, "rect": [-1280, 0, 1280, 720], "work": [-1280, 30, 1280, 690], "fullscreen": false}
+  ],
+  "windows": [
+    {"id": "{00000000-0000-0000-0000-000000000002}", "class": "terminal", "rect": [-400, 120, 640, 380], "z": 0}
+  ]
+}

@@ -1,5 +1,5 @@
 pub mod anim;
-cpub mod brain;
+pub mod brain;
 pub mod config;
 pub mod geom;
 pub mod humanoid;

@@ -258,4 +258,3 @@ pub(super) fn list(ignore_classes: &[String]) -> Result<Option<World>> {
         .poll(Mode::Idle, ignore_classes)?
         .map(World::from))
 }
-ccc

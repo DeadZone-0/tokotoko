@@ -501,7 +501,7 @@ fn world(monitors: &[Monitor], clients: &[Client], ignore_classes: &[String]) ->
     World {
         outputs: monitors.into_iter().map(|(_, output)| output).collect(),
         surfaces: surfaces
-c            .into_iter()
+            .into_iter()
             .enumerate()
             .map(|(z, (_, mut surface))| {
                 surface.z = z as u32;
