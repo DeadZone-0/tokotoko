@@ -1,3 +1,5 @@
+#![cfg(target_os = "linux")]
+
 mod service;
 mod snapshot;
 

@@ -59,3 +59,7 @@ For Lua, pass the service command to `hl.exec_cmd` in the same startup hook.
 Tested on Plasma 6.8.3 with Wayland. tokotoko loads its KWin script at startup and unloads it on exit. The floor follows the work area set by Plasma panels. The pet hides on outputs with a fullscreen window. tokotoko currently runs one instance per KDE session.
 
 Build with `cargo build --release -p tokotoko-app`. Copy [tokotoko.desktop](tokotoko.desktop) to `~/.config/autostart/tokotoko.desktop` and replace both checkout paths in its `Exec` line.
+
+## macOS
+
+Run `cargo run -p tokotoko-app -- --backend macos` on a Mac. The pet walks along the main display's work area. Use the menu bar item to pause, pick a pet pack, or quit.

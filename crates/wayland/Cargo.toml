@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
-[dependencies]
+[target.'cfg(target_os = "linux")'.dependencies]
 anyhow = "1"
 glam = "0.34"
 smithay-client-toolkit = { version = "0.19", default-features = false }
@@ -13,5 +13,5 @@ tokotoko-core = { path = "../core" }
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 
-[dev-dependencies]
+[target.'cfg(target_os = "linux")'.dev-dependencies]
 tokotoko-render = { path = "../render" }

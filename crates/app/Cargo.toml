@@ -8,16 +8,21 @@ license.workspace = true
 name = "tokotoko"
 path = "src/main.rs"
 
-[target.'cfg(target_os = "linux")'.dependencies]
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
 anyhow = "1"
-calloop = { version = "0.13", features = ["signals"] }
 font8x8 = "0.3"
 glam = "0.34"
 log = "0.4"
 pico-args = "0.5"
 tiny-skia = "0.12"
 tokotoko-core = { path = "../core" }
-tokotoko-hyprland = { path = "../hyprland" }
 tokotoko-render = { path = "../render" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+calloop = { version = "0.13", features = ["signals"] }
+tokotoko-hyprland = { path = "../hyprland" }
 tokotoko-wayland = { path = "../wayland" }
 tokotoko-kde = { path = "../kde" }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+tokotoko-macos = { path = "../macos" }

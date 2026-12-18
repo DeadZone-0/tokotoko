@@ -1,18 +1,25 @@
+#[cfg(target_os = "linux")]
 use std::{
     path::Path,
     thread,
     time::{Duration, Instant},
 };
 
+#[cfg(target_os = "linux")]
 use anyhow::{Context, Result};
+#[cfg(target_os = "linux")]
 use glam::Vec2;
+#[cfg(target_os = "linux")]
 use tokotoko_core::{
     geom::Rect,
     rig::{Facing, PoseState},
 };
+#[cfg(target_os = "linux")]
 use tokotoko_render::{read_rig, Atlas, Renderer};
+#[cfg(target_os = "linux")]
 use tokotoko_wayland::overlay::Overlay;
 
+#[cfg(target_os = "linux")]
 fn main() -> Result<()> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../pets/ember");
     let rig = read_rig(&dir)?;
@@ -53,4 +60,10 @@ fn main() -> Result<()> {
         overlay.present(available * fraction, &output)?;
         thread::sleep(Duration::from_millis(8));
     }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn main() {
+    eprintln!("wiggle requires linux");
+    std::process::exit(1);
 }

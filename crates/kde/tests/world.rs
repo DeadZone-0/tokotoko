@@ -1,3 +1,5 @@
+#![cfg(target_os = "linux")]
+
 use tokotoko_core::geom::Rect;
 use tokotoko_kde::World;
 

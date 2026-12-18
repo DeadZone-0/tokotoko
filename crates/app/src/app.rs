@@ -39,9 +39,10 @@ struct App {
     target: Option<(u32, Vec2)>,
     backend: Box<dyn Backend>,
     peers: Option<Peers>,
+    paused: bool,
 }
 
-pub(crate) fn run(config: Config, pet: &Path, kind: Kind) -> Result<()> {
+fn load_pet(config: &Config, pet: &Path) -> Result<(Rig, Renderer, [u32; 2], Vec2)> {
     let mut rig = read_rig(pet)?;
     rig.scale *= config.scale;
     let renderer = Renderer::new(&rig, Atlas::load(&rig, pet)?)?;
@@ -51,6 +52,11 @@ pub(crate) fn run(config: Config, pet: &Path, kind: Kind) -> Result<()> {
         renderer.pixmap().height() + 2 * BAND,
     ];
     let padding = Vec2::new(((logical_size[0] - pet_width) / 2) as f32, BAND as f32);
+    Ok((rig, renderer, logical_size, padding))
+}
+
+pub(crate) fn run(config: Config, pet: &Path, kind: Kind) -> Result<()> {
+    let (rig, renderer, logical_size, padding) = load_pet(&config, pet)?;
     let draw_interval = Duration::from_secs_f64(1.0 / f64::from(config.fps_limit)).max(STEP);
     let backend = kind.connect(config.ignore_window_classes.clone())?;
     let mut app = App {
@@ -71,6 +77,7 @@ pub(crate) fn run(config: Config, pet: &Path, kind: Kind) -> Result<()> {
         target: None,
         backend,
         peers: Peers::new(),
+        paused: false,
     };
     let mut next_step = Instant::now();
     log::debug!("loaded {}", pet.display());
@@ -102,11 +109,16 @@ pub(crate) fn run(config: Config, pet: &Path, kind: Kind) -> Result<()> {
                     app.target = None;
                 }
                 BackendEvent::Pointer(Pointer::Surface(event, origin)) => {
-                    app.scene.pointer(event, origin, &app.rig, app.padding);
+                    if !app.paused {
+                        app.scene.pointer(event, origin, &app.rig, app.padding);
+                    }
                 }
                 BackendEvent::Pointer(Pointer::Drag(position, time)) => {
-                    app.scene.drag_to(position, time);
+                    if !app.paused {
+                        app.scene.drag_to(position, time);
+                    }
                 }
+                #[cfg(target_os = "linux")]
                 BackendEvent::Reload => {
                     app.next_draw = Instant::now();
                     app.drawn = None;
@@ -114,6 +126,19 @@ pub(crate) fn run(config: Config, pet: &Path, kind: Kind) -> Result<()> {
                     app.buffer_scale = 0;
                     app.target = None;
                     app.scene.lose_pointer();
+                }
+                #[cfg(target_os = "macos")]
+                BackendEvent::Pause(paused) => {
+                    app.paused = paused;
+                    app.scene.lose_pointer();
+                    next_step = Instant::now();
+                }
+                #[cfg(target_os = "macos")]
+                BackendEvent::PickPet(path) => {
+                    if let Err(error) = app.pick_pet(&path) {
+                        log::warn!("load pet: {error:#}");
+                    }
+                    next_step = Instant::now();
                 }
                 BackendEvent::Quit => return Ok(()),
             }
@@ -131,13 +156,37 @@ pub(crate) fn run(config: Config, pet: &Path, kind: Kind) -> Result<()> {
                 next_step + interval * steps
             };
         }
-        app.pump(steps)?;
+        app.pump(if app.paused { 0 } else { steps })?;
     })();
     let cleanup = app.backend.set_visible(false);
     result.and(cleanup)
 }
 
 impl App {
+    #[cfg(target_os = "macos")]
+    fn pick_pet(&mut self, path: &Path) -> Result<()> {
+        let (rig, renderer, logical_size, padding) = load_pet(&self.config, path)?;
+        self.scene.lose_pointer();
+        let old = std::mem::replace(&mut self.scene, Scene::new(&self.config, &rig));
+        self.scene.pet = old.pet;
+        self.scene.placed = old.placed;
+        if let Some(world) = old.world {
+            self.scene.set_world(world, self.config.floor);
+        }
+        self.rig = rig;
+        self.renderer = renderer;
+        self.logical_size = logical_size;
+        self.padding = padding;
+        self.drawn = None;
+        self.hitbox = None;
+        self.bubble = None;
+        self.flower = None;
+        self.buffer_scale = 0;
+        self.next_draw = Instant::now();
+        log::debug!("loaded {}", path.display());
+        Ok(())
+    }
+
     fn pump(&mut self, steps: u32) -> Result<()> {
         if let Some(peers) = &mut self.peers {
             let visible = self.backend.mapped_output().is_some() && !self.scene.hidden();
@@ -163,7 +212,8 @@ impl App {
         if hidden {
             self.target = None;
         }
-        let rest = hidden
+        let rest = self.paused
+            || hidden
             || (matches!(self.scene.mode, Mode::Sleep | Mode::Sit)
                 && self.scene.pet.vel == Vec2::ZERO
                 && !carried);
@@ -200,7 +250,8 @@ impl App {
     }
 
     fn quiet(&self) -> bool {
-        self.scene.world.is_none()
+        self.paused
+            || self.scene.world.is_none()
             || self.scene.hidden()
             || (self.scene.mode == Mode::Sleep
                 && self.scene.pet.vel == Vec2::ZERO

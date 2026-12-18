@@ -1,7 +1,4 @@
-use std::{
-    env,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use glam::Vec2;
@@ -12,10 +9,15 @@ use tokotoko_core::{
     pointer::PointerEvent,
 };
 
+#[cfg(target_os = "linux")]
 #[path = "hyprland.rs"]
 mod hyprland;
+#[cfg(target_os = "linux")]
 #[path = "kde.rs"]
 mod kde;
+#[cfg(target_os = "macos")]
+#[path = "macos.rs"]
+mod macos;
 
 #[derive(PartialEq)]
 pub(crate) struct World {
@@ -59,7 +61,12 @@ pub(crate) enum Pointer {
 pub(crate) enum BackendEvent {
     World(Option<World>),
     Pointer(Pointer),
+    #[cfg(target_os = "linux")]
     Reload,
+    #[cfg(target_os = "macos")]
+    Pause(bool),
+    #[cfg(target_os = "macos")]
+    PickPet(std::path::PathBuf),
     Quit,
 }
 
@@ -75,12 +82,18 @@ pub(crate) trait Backend {
 }
 
 pub(crate) enum Kind {
+    #[cfg(target_os = "linux")]
     Hyprland,
+    #[cfg(target_os = "linux")]
     Kde,
+    #[cfg(target_os = "macos")]
+    Macos,
 }
 
 impl Kind {
+    #[cfg(target_os = "linux")]
     pub(crate) fn select(explicit: Option<&str>) -> Result<Self> {
+        use std::env;
         match explicit {
             Some("hyprland") => return Ok(Self::Hyprland),
             Some("kde") => return Ok(Self::Kde),
@@ -102,17 +115,37 @@ impl Kind {
         anyhow::bail!("could not detect a backend (use --backend hyprland or --backend kde)")
     }
 
+    #[cfg(target_os = "macos")]
+    pub(crate) fn select(explicit: Option<&str>) -> Result<Self> {
+        match explicit {
+            None | Some("macos") => Ok(Self::Macos),
+            Some(name) => anyhow::bail!("unknown backend {name:?} (use macos)"),
+        }
+    }
+
     pub(crate) fn connect(self, ignore_classes: Vec<String>) -> Result<Box<dyn Backend>> {
+        #[cfg(target_os = "macos")]
+        let _ = ignore_classes;
         match self {
+            #[cfg(target_os = "linux")]
             Self::Hyprland => Ok(Box::new(hyprland::Hyprland::connect(ignore_classes)?)),
+            #[cfg(target_os = "linux")]
             Self::Kde => Ok(Box::new(kde::Kde::connect(ignore_classes)?)),
+            #[cfg(target_os = "macos")]
+            Self::Macos => Ok(Box::new(macos::Macos::connect()?)),
         }
     }
 
     pub(crate) fn list(self, ignore_classes: &[String]) -> Result<Option<World>> {
+        #[cfg(target_os = "macos")]
+        let _ = ignore_classes;
         match self {
+            #[cfg(target_os = "linux")]
             Self::Hyprland => hyprland::list(ignore_classes),
+            #[cfg(target_os = "linux")]
             Self::Kde => kde::list(ignore_classes),
+            #[cfg(target_os = "macos")]
+            Self::Macos => macos::list(),
         }
     }
 }
