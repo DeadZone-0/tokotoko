@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=tokotoko
+Exec="/path/to/tokotoko/target/release/tokotoko" --backend kde --pet "/path/to/tokotoko/pets/ember"
+OnlyShowIn=KDE;
+Terminal=false

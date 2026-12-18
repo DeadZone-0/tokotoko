@@ -5,8 +5,8 @@ use tokotoko_render::{contact_sheet, read_rig, Atlas, Renderer};
 
 fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
-    let dir = PathBuf::from(args.next().context("usage: perch-check <pet-dir>")?);
-    ensure!(args.next().is_none(), "usage: perch-check <pet-dir>");
+    let dir = PathBuf::from(args.next().context("usage: tokotoko-check <pet-dir>")?);
+    ensure!(args.next().is_none(), "usage: tokotoko-check <pet-dir>");
     let rig = read_rig(&dir)?;
     let (atlas, issues) = Atlas::load_partial(&rig, &dir);
     println!("{}", rig.name);

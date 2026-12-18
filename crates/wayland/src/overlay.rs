@@ -304,7 +304,7 @@ impl Overlay {
         let wl = self.compositor.create_surface(qh);
         let layer =
             self.shell
-                .create_layer_surface(qh, wl, Layer::Overlay, Some("perch"), Some(output));
+                .create_layer_surface(qh, wl, Layer::Overlay, Some("tokotoko"), Some(output));
         layer.set_anchor(Anchor::TOP | Anchor::LEFT);
         layer.set_exclusive_zone(-1);
         layer.set_keyboard_interactivity(KeyboardInteractivity::None);

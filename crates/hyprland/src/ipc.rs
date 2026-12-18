@@ -317,7 +317,7 @@ fn world_event(line: &[u8]) -> bool {
     let Some((name, data)) = line.trim_end().split_once(">>") else {
         return false;
     };
-    if matches!(name, "openlayer" | "closelayer") && data == "perch" {
+    if matches!(name, "openlayer" | "closelayer") && data == "tokotoko" {
         return false;
     }
     matches!(

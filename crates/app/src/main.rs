@@ -29,7 +29,7 @@ fn main() -> anyhow::Result<()> {
         args.opt_value_from_os_str("--config", |path| Ok::<_, Infallible>(PathBuf::from(path)))?;
     ensure!(
         args.finish().is_empty(),
-        "usage: perch [--pet <dir>] [--config <path>] [--list-windows] [--verbose] [--backend <name>]"
+        "usage: tokotoko [--pet <dir>] [--config <path>] [--list-windows] [--verbose] [--backend <name>]"
     );
 
     log::set_logger(&Stderr).map_err(|error| anyhow::anyhow!("{error}"))?;
@@ -100,7 +100,8 @@ struct Stderr;
 #[cfg(target_os = "linux")]
 impl log::Log for Stderr {
     fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
-        metadata.level() <= log::max_level() && metadata.target().starts_with("perch")
+        metadata.level() <= log::max_level()
+            && (metadata.target() == "tokotoko" || metadata.target().starts_with("tokotoko::"))
     }
 
     fn log(&self, record: &log::Record<'_>) {
@@ -114,6 +115,6 @@ impl log::Log for Stderr {
 
 #[cfg(not(target_os = "linux"))]
 fn main() {
-    eprintln!("perch requires hyprland or kde plasma on linux");
+    eprintln!("tokotoko requires hyprland or kde plasma on linux");
     std::process::exit(1);
 }

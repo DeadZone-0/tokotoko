@@ -122,6 +122,8 @@ impl Backend for Kde {
                 .overlay
                 .present(origin.global - origin.output_origin, &output)?;
             state.mapped = Some((origin.display.id, origin.output_origin));
+        } else if state.mapped.take().is_some() {
+            state.overlay.hide()?;
         }
         Ok(())
     }

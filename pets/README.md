@@ -1,6 +1,6 @@
-c# Pet packs
+# Pet packs
 
-Create `pets/<name>/` and put `rig.toml` and your transparent PNGs inside it. Copy `ember/rig.toml` as a starting point. Run `cargo run -p tokotoko-render --bin perch-check -- pets/<name>` to check the pack and write a contact sheet to `pets/<name>/preview.png`. Run `cargo run -p tokotoko-sandbox -- pets/<name>` to tune it. Press `P` for rose pivot marks and blue attachment marks. The sandbox checks for saved edits every 500 ms.
+Create `pets/<name>/` and put `rig.toml` and your transparent PNGs inside it. Copy `ember/rig.toml` as a starting point. Run `cargo run -p tokotoko-render --bin tokotoko-check -- pets/<name>` to check the pack and write a contact sheet to `pets/<name>/preview.png`. Run `cargo run -p tokotoko-sandbox -- pets/<name>` to tune it. Press `P` for rose pivot marks and blue attachment marks. The sandbox checks for saved edits every 500 ms.
 
 The rig `name` identifies the pet. `canvas` is its unscaled size as `[width, height]`, `origin` is the feet point, and `hitbox` is the clickable rectangle as `[x, y, width, height]`. Coordinates start at the upper left and y increases downward. `scale` multiplies the display size. Set `filter` to `"nearest"` for crisp pixels or `"smooth"` to blend them.
 

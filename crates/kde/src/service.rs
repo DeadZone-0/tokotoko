@@ -6,23 +6,23 @@ use zbus::blocking::{connection::Builder, Proxy};
 
 use crate::World;
 
-const NAME: &str = "org.perch.Pet";
-const PATH: &str = "/org/perch/Pet";
-const SCRIPT: &str = "tokotoko-perch";
+const NAME: &str = "org.tokotoko.Pet";
+const PATH: &str = "/org/tokotoko/Pet";
+const SCRIPT: &str = "tokotoko";
 
 struct Pet {
     updates: Sender<World>,
     ignore_classes: Vec<String>,
 }
 
-#[zbus::interface(name = "org.perch.Pet")]
+#[zbus::interface(name = "org.tokotoko.Pet")]
 impl Pet {
     fn update(&self, json: &str) -> zbus::fdo::Result<()> {
         let world = World::from_json(json, &self.ignore_classes)
             .map_err(|error| zbus::fdo::Error::InvalidArgs(format!("{error:#}")))?;
         self.updates
             .send(world)
-            .map_err(|_| zbus::fdo::Error::Failed("perch stopped".into()))
+            .map_err(|_| zbus::fdo::Error::Failed("tokotoko stopped".into()))
     }
 }
 
@@ -44,10 +44,11 @@ impl Service {
             )?
             .name(NAME)?
             .build()
-            .context("register org.perch.Pet")?;
+            .context("register org.tokotoko.Pet")?;
         let directory = tempfile::tempdir().context("create kwin script directory")?;
-        let script = directory.path().join("perch.js");
-        fs::write(&script, include_str!("../../../kwin/perch.js")).context("write kwin script")?;
+        let script = directory.path().join("tokotoko.js");
+        fs::write(&script, include_str!("../../../kwin/tokotoko.js"))
+            .context("write kwin script")?;
         let path = script.to_str().context("kwin script path is not utf-8")?;
         let scripting = Proxy::new_owned(
             connection,
@@ -64,7 +65,7 @@ impl Service {
         let id: i32 = scripting
             .call("loadScript", &(path, SCRIPT))
             .context("load kwin script")?;
-        ensure!(id >= 0, "kwin rejected perch.js");
+        ensure!(id >= 0, "kwin rejected tokotoko.js");
         // KWin reads the script asynchronously after start returns.
         let service = Self {
             scripting,
