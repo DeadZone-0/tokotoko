@@ -4,16 +4,18 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[dependencies]
+glam = "0.34"
+tokotoko-core = { path = "../core" }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 anyhow = "1"
 block2 = "0.6"
-glam = "0.34"
 objc2 = "0.6"
-objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFData"] }
-objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGColorSpace", "CGDataProvider", "CGImage"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFArray", "CFBase", "CFCGTypes", "CFData", "CFDictionary", "CFNumber", "CFString"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGColorSpace", "CGDataProvider", "CGGeometry", "CGImage", "CGWindow"] }
 objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "CALayer", "CATransaction", "objc2-core-foundation"] }
 tiny-skia = "0.12"
-tokotoko-core = { path = "../core" }
 
 [target.'cfg(target_os = "macos")'.dependencies.objc2-app-kit]
 version = "0.3"
@@ -30,6 +32,6 @@ features = [
 version = "0.3"
 default-features = false
 features = [
-    "std", "block2", "NSArray", "NSDate", "NSGeometry", "NSObject",
-    "NSRunLoop", "NSString", "NSTimer", "NSURL",
+    "std", "block2", "NSArray", "NSDate", "NSDictionary", "NSGeometry", "NSObject",
+    "NSRunLoop", "NSString", "NSTimer", "NSURL", "NSValue",
 ]

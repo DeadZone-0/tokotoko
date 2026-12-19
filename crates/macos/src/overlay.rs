@@ -16,8 +16,8 @@ use objc2::{
 };
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSColor, NSEvent,
-    NSEventMask, NSEventModifierFlags, NSEventType, NSFloatingWindowLevel, NSScreen, NSView,
-    NSWindow, NSWindowCollectionBehavior, NSWindowStyleMask,
+    NSEventMask, NSEventModifierFlags, NSEventType, NSFloatingWindowLevel, NSView, NSWindow,
+    NSWindowCollectionBehavior, NSWindowStyleMask,
 };
 use objc2_core_foundation::CFData;
 use objc2_core_graphics::{
@@ -31,51 +31,17 @@ use objc2_quartz_core::{CALayer, CATransaction};
 use tiny_skia::Pixmap;
 use tokotoko_core::{geom::Rect, pointer::PointerEvent};
 
-use crate::menu::Menu;
+use crate::{
+    convert::{cocoa_to_quartz_point, quartz_to_cocoa_origin},
+    menu::Menu,
+    world::Snapshot,
+};
 
 const TIMER_EVENT: i16 = 1001;
 
-#[derive(Clone, Copy)]
-pub struct Desktop {
-    pub rect: Rect,
-    pub work: Rect,
-    pub scale: u32,
-    native: NSRect,
-}
-
-impl Desktop {
-    pub fn read() -> Result<Self> {
-        let mtm = MainThreadMarker::new().context("appkit requires the main thread")?;
-        let screen = NSScreen::screens(mtm)
-            .firstObject()
-            .context("no macos screen")?;
-        let native = screen.frame();
-        let work = screen.visibleFrame();
-        Ok(Self {
-            rect: Rect::new(
-                0.0,
-                0.0,
-                native.size.width as f32,
-                native.size.height as f32,
-            ),
-            work: Rect::new(
-                (work.origin.x - native.origin.x) as f32,
-                (native.origin.y + native.size.height - work.origin.y - work.size.height) as f32,
-                work.size.width as f32,
-                work.size.height as f32,
-            ),
-            scale: (screen.backingScaleFactor() * 120.0).round() as u32,
-            native,
-        })
-    }
-
-    fn pointer(self) -> Vec2 {
-        let mouse = NSEvent::mouseLocation();
-        Vec2::new(
-            (mouse.x - self.native.origin.x) as f32,
-            (self.native.origin.y + self.native.size.height - mouse.y) as f32,
-        )
-    }
+fn pointer(primary_height: f64) -> Vec2 {
+    let mouse = NSEvent::mouseLocation();
+    cocoa_to_quartz_point(mouse.x, mouse.y, primary_height)
 }
 
 pub enum Event {
@@ -87,7 +53,7 @@ pub enum Event {
 }
 
 struct Input {
-    desktop: Desktop,
+    primary_height: f64,
     origin: Vec2,
     hitbox: Rect,
     scale: f32,
@@ -139,7 +105,7 @@ impl Input {
                     (window.frame().size.height - point.y) as f32,
                 )
         } else {
-            self.desktop.pointer()
+            pointer(self.primary_height)
         };
         self.sync(window, global);
         let position = (global - self.origin) / self.scale;
@@ -202,7 +168,7 @@ pub struct Overlay {
 impl Overlay {
     pub fn connect() -> Result<Self> {
         let mtm = MainThreadMarker::new().context("appkit requires the main thread")?;
-        let desktop = Desktop::read()?;
+        let primary_height = Snapshot::read()?.primary_height;
         let app = NSApplication::sharedApplication(mtm);
         ensure!(
             app.setActivationPolicy(NSApplicationActivationPolicy::Accessory),
@@ -237,7 +203,7 @@ impl Overlay {
         window.setAcceptsMouseMovedEvents(true);
         window.setIgnoresMouseEvents(true);
         let input = Rc::new(RefCell::new(Input {
-            desktop,
+            primary_height,
             origin: Vec2::ZERO,
             hitbox: Rect::new(0.0, 0.0, 0.0, 0.0),
             scale: 1.0,
@@ -251,7 +217,7 @@ impl Overlay {
         let monitor_window = window.clone();
         let block = RcBlock::new(move |_: NonNull<NSEvent>| {
             let mut input = monitor_input.borrow_mut();
-            let point = input.desktop.pointer();
+            let point = pointer(input.primary_height);
             input.sync(&monitor_window, point);
         });
         let monitor = NSEvent::addGlobalMonitorForEventsMatchingMask_handler(
@@ -271,8 +237,8 @@ impl Overlay {
         })
     }
 
-    pub fn desktop(&self) -> Desktop {
-        self.input.borrow().desktop
+    pub fn set_primary_height(&mut self, height: f64) {
+        self.input.borrow_mut().primary_height = height;
     }
 
     pub fn poll(&mut self, timeout: Duration) -> Vec<Event> {
@@ -312,7 +278,7 @@ impl Overlay {
                 timer.invalidate();
             }
             let mut input = self.input.borrow_mut();
-            let point = input.desktop.pointer();
+            let point = pointer(input.primary_height);
             input.sync(&self.window, point);
             let mut events = std::mem::take(&mut input.events);
             self.menu.drain(&mut events);
@@ -326,6 +292,7 @@ impl Overlay {
         hitbox: Rect,
         scale: f32,
         size: [u32; 2],
+        backing_scale: u32,
     ) -> Result<()> {
         autoreleasepool(|_| {
             let data = CFData::from_bytes(pixmap.data());
@@ -366,7 +333,7 @@ impl Overlay {
                 NSPoint::ZERO,
                 NSSize::new(size[0] as f64, size[1] as f64),
             ));
-            layer.setContentsScale(self.desktop().scale as f64 / 120.0);
+            layer.setContentsScale(backing_scale as f64 / 120.0);
             // CALayer accepts a CGImage as its contents and retains it.
             unsafe { layer.setContents(Some(&*((&*image as *const CGImage).cast::<AnyObject>()))) };
             CATransaction::commit();
@@ -378,18 +345,16 @@ impl Overlay {
     }
 
     pub fn present(&mut self, origin: Vec2) {
-        let screen = self.desktop().native;
-        self.window.setFrameOrigin(NSPoint::new(
-            screen.origin.x + origin.x as f64,
-            screen.origin.y + screen.size.height - origin.y as f64 - self.size[1] as f64,
-        ));
+        let primary_height = self.input.borrow().primary_height;
+        let (x, y) = quartz_to_cocoa_origin(origin, self.size[1] as f32, primary_height);
+        self.window.setFrameOrigin(NSPoint::new(x, y));
         if !self.window.isVisible() {
             self.window.orderFrontRegardless();
         }
         let mut input = self.input.borrow_mut();
         input.origin = origin;
         input.visible = true;
-        let point = input.desktop.pointer();
+        let point = pointer(input.primary_height);
         input.sync(&self.window, point);
     }
 
@@ -397,7 +362,7 @@ impl Overlay {
         let mut input = self.input.borrow_mut();
         input.visible = false;
         input.pressed = false;
-        let point = input.desktop.pointer();
+        let point = pointer(input.primary_height);
         input.sync(&self.window, point);
         drop(input);
         self.window.orderOut(None);

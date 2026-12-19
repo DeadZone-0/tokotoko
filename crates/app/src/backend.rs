@@ -49,6 +49,7 @@ pub(crate) struct Frame<'a> {
 
 pub(crate) struct Origin<'a> {
     pub display: &'a Display,
+    #[cfg(target_os = "linux")]
     pub output_origin: Vec2,
     pub global: Vec2,
 }

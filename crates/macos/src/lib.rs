@@ -1,6 +1,14 @@
-#![cfg(target_os = "macos")]
-
+pub mod convert;
+#[cfg(target_os = "macos")]
 mod menu;
+#[cfg(target_os = "macos")]
 mod overlay;
+#[cfg(target_os = "macos")]
+mod world;
 
-pub use overlay::{Desktop, Event, Overlay};
+#[cfg(target_os = "macos")]
+pub use convert::ScreenInfo as Display;
+#[cfg(target_os = "macos")]
+pub use overlay::{Event, Overlay};
+#[cfg(target_os = "macos")]
+pub use world::Snapshot;

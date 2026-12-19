@@ -196,12 +196,25 @@ impl App {
     pub(super) fn present(&mut self, changed: bool) -> Result<()> {
         let placement = self.target.and_then(|(id, corner)| {
             let world = self.scene.world.as_ref()?;
-            let output = world.outputs.iter().find(|output| output.id == id)?;
             let display = world.monitor_info(id)?;
             let hitbox = self.hitbox?;
-            Some((display, output.rect, corner, hitbox))
+            #[cfg(target_os = "linux")]
+            let origin = {
+                let output = world.outputs.iter().find(|output| output.id == id)?;
+                Origin {
+                    display,
+                    output_origin: Vec2::new(output.rect.x, output.rect.y),
+                    global: corner,
+                }
+            };
+            #[cfg(not(target_os = "linux"))]
+            let origin = Origin {
+                display,
+                global: corner,
+            };
+            Some((origin, hitbox))
         });
-        let Some((display, output, corner, hitbox)) = placement else {
+        let Some((origin, hitbox)) = placement else {
             if self.backend.mapped_output().is_some() {
                 self.scene.lose_pointer();
             }
@@ -214,11 +227,7 @@ impl App {
                 canvas_scale: self.rig.scale,
                 logical_size: self.logical_size,
             }),
-            Origin {
-                display,
-                output_origin: Vec2::new(output.x, output.y),
-                global: corner,
-            },
+            origin,
             hitbox,
         )
     }
