@@ -191,9 +191,9 @@ A pet pack is a folder with `rig.toml` and transparent PNG parts. See [pets/READ
 
 ## things to do 
 
-- [] windows support
-- [] make pets interact with yuki ( my other project, it snows on ur desktop)
-- [] still thinking  
+- [ ] windows support
+- [ ] make pets interact with yuki ( my other project, it snows on ur desktop)
+- [ ] still thinking  
 
 
 
