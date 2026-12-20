@@ -96,10 +96,8 @@ mod tests {
             support.join("ember")
         );
 
-        assert_eq!(
-            resolve_pet(Path::new("/no/such/ember"), &search, &fallback),
-            PathBuf::from("/no/such/ember")
-        );
+        let missing = base.join("no-such/ember");
+        assert_eq!(resolve_pet(&missing, &search, &fallback), missing);
 
         assert_eq!(
             resolve_pet(Path::new("pets/ember"), &[], &fallback),
