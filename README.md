@@ -183,7 +183,7 @@ Validation rules:
 - `idle_seconds` and `sit_seconds` must be `[min, max]` with `min <= max`.
 - All other timing, margin, radius, speed, height, and weight values must be zero or positive and finite.
 turn = 4.0
-
+```
 ## Making a pet
 hop = 3.0
 A pet pack is a folder with `rig.toml` and transparent PNG parts. See [pets/README.md](pets/README.md) for the file format, rig fields, `tokotoko-check` contact sheet tool, and live preview in `tokotoko-sandbox`.
