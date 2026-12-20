@@ -1,14 +1,60 @@
-use std::cell::{Cell, RefCell};
-
-use objc2::rc::Retained;
-use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadOnly};
-use objc2_app_kit::{
-    NSMenu, NSMenuItem, NSModalResponseOK, NSOpenPanel, NSStatusBar, NSStatusItem,
-    NSVariableStatusItemLength,
+use std::{
+    cell::{Cell, RefCell},
+    ptr,
 };
-use objc2_foundation::{MainThreadMarker, NSObject, NSString};
 
-use crate::Event;
+use objc2::{
+    define_class, msg_send,
+    rc::Retained,
+    runtime::{AnyClass, AnyObject},
+    sel, DefinedClass, MainThreadOnly,
+};
+use objc2_app_kit::{
+    NSControlStateValueOff, NSControlStateValueOn, NSMenu, NSMenuItem, NSModalResponseOK,
+    NSOpenPanel, NSStatusBar, NSStatusItem, NSVariableStatusItemLength,
+};
+use objc2_foundation::{MainThreadMarker, NSObject, NSString, NSURL};
+
+use crate::{paths::pet_dirs, Event};
+
+#[link(name = "ServiceManagement", kind = "framework")]
+extern "C" {}
+
+const LOGIN_STATUS_ENABLED: isize = 1;
+
+fn main_app_service() -> Option<Retained<AnyObject>> {
+    let class = AnyClass::get(c"SMAppService")?;
+    unsafe { msg_send![class, mainAppService] }
+}
+
+fn login_enabled() -> bool {
+    let Some(service) = main_app_service() else {
+        return false;
+    };
+    let status: isize = unsafe { msg_send![&service, status] };
+    status == LOGIN_STATUS_ENABLED
+}
+
+fn set_login_enabled(enable: bool) -> Result<(), String> {
+    let service = main_app_service().ok_or_else(|| "SMAppService unavailable".to_owned())?;
+    let mut error: *mut AnyObject = ptr::null_mut();
+    let ok: bool = if enable {
+        unsafe { msg_send![&service, registerAndReturnError: &mut error] }
+    } else {
+        unsafe { msg_send![&service, unregisterAndReturnError: &mut error] }
+    };
+    if ok {
+        return Ok(());
+    }
+    if !error.is_null() {
+        let description: Option<Retained<NSString>> =
+            unsafe { msg_send![error, localizedDescription] };
+        if let Some(description) = description {
+            return Err(description.to_string());
+        }
+    }
+    Err("request failed".to_owned())
+}
 
 #[derive(Default)]
 struct Actions {
@@ -31,12 +77,29 @@ define_class!(
             self.ivars().events.borrow_mut().push(Event::Pause(paused));
         }
 
+        #[unsafe(method(toggleLogin:))]
+        fn login(&self, sender: &NSMenuItem) {
+            let want = !login_enabled();
+            if let Err(error) = set_login_enabled(want) {
+                eprintln!("tokotoko: login item update failed: {error}");
+            }
+            sender.setState(if login_enabled() {
+                NSControlStateValueOn
+            } else {
+                NSControlStateValueOff
+            });
+        }
+
         #[unsafe(method(pickPet:))]
         fn pick(&self, _: &NSMenuItem) {
             let panel = NSOpenPanel::openPanel(self.mtm());
             panel.setCanChooseDirectories(true);
             panel.setCanChooseFiles(false);
             panel.setAllowsMultipleSelection(false);
+            if let Some(dir) = pet_dirs().into_iter().find(|dir| dir.is_dir()) {
+                let url = NSURL::fileURLWithPath(&NSString::from_str(&dir.to_string_lossy()));
+                panel.setDirectoryURL(Some(&url));
+            }
             if panel.runModal() == NSModalResponseOK {
                 if let Some(path) = panel.URLs().firstObject().and_then(|url| url.path()) {
                     self.ivars().events.borrow_mut().push(Event::PickPet(path.to_string().into()));
@@ -71,6 +134,7 @@ impl Menu {
         menu.setAutoenablesItems(false);
         for (title, action) in [
             ("Pause", sel!(togglePause:)),
+            ("Launch at Login", sel!(toggleLogin:)),
             ("Pick Pet", sel!(pickPet:)),
             ("Quit", sel!(quitPet:)),
         ] {
@@ -82,6 +146,13 @@ impl Menu {
                     &NSString::from_str(""),
                 )
             };
+            if title == "Launch at Login" {
+                entry.setState(if login_enabled() {
+                    NSControlStateValueOn
+                } else {
+                    NSControlStateValueOff
+                });
+            }
             unsafe { entry.setTarget(Some(&target)) };
             menu.addItem(&entry);
         }

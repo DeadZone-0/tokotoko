@@ -3,6 +3,7 @@ pub mod convert;
 mod menu;
 #[cfg(target_os = "macos")]
 mod overlay;
+pub mod paths;
 #[cfg(target_os = "macos")]
 mod world;
 

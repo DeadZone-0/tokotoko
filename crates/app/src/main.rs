@@ -58,8 +58,13 @@ fn main() -> anyhow::Result<()> {
     }
 
     let pet = pet.unwrap_or_else(|| config.pet_path.clone());
+    let dev_fallback = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../pets/ember");
+    #[cfg(target_os = "macos")]
+    let pet =
+        tokotoko_macos::paths::resolve_pet(&pet, &tokotoko_macos::paths::pet_dirs(), &dev_fallback);
+    #[cfg(not(target_os = "macos"))]
     let pet = if pet == std::path::Path::new("pets/ember") && !pet.exists() {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../pets/ember")
+        dev_fallback
     } else {
         pet
     };

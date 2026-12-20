@@ -24,7 +24,7 @@ features = [
     "std", "block2", "NSApplication", "NSRunningApplication", "NSWindow",
     "NSPanel", "NSView", "NSResponder", "NSGraphics", "NSGraphicsContext",
     "NSColor", "NSScreen", "NSEvent", "NSStatusBar", "NSStatusItem",
-    "NSStatusBarButton", "NSButton", "NSControl", "NSMenu", "NSMenuItem",
+    "NSStatusBarButton", "NSButton", "NSCell", "NSControl", "NSMenu", "NSMenuItem",
     "NSOpenPanel", "NSSavePanel", "objc2-core-foundation", "objc2-quartz-core",
 ]
 
