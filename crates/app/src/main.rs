@@ -62,13 +62,93 @@ fn main() -> anyhow::Result<()> {
     #[cfg(target_os = "macos")]
     let pet =
         tokotoko_macos::paths::resolve_pet(&pet, &tokotoko_macos::paths::pet_dirs(), &dev_fallback);
-    #[cfg(not(target_os = "macos"))]
-    let pet = if pet == std::path::Path::new("pets/ember") && !pet.exists() {
-        dev_fallback
-    } else {
-        pet
-    };
+    #[cfg(target_os = "linux")]
+    let pet = resolve_pet(&pet, &pet_dirs(), &dev_fallback);
     app::run(config, &pet, backend)
+}
+
+#[cfg(target_os = "linux")]
+fn pet_dirs() -> Vec<std::path::PathBuf> {
+    use std::{env, path::PathBuf};
+
+    let mut dirs = Vec::new();
+    if let Some(dir) = env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share")))
+    {
+        dirs.push(dir.join("tokotoko/pets"));
+    }
+    if let Some(exe_dir) = env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(PathBuf::from))
+    {
+        dirs.push(exe_dir.join("pets"));
+    }
+    dirs
+}
+
+#[cfg(target_os = "linux")]
+fn resolve_pet(
+    requested: &std::path::Path,
+    search_dirs: &[std::path::PathBuf],
+    dev_fallback: &std::path::Path,
+) -> std::path::PathBuf {
+    use std::path::Path;
+
+    if requested.exists() {
+        return requested.to_path_buf();
+    }
+    if requested.is_relative() {
+        if let Some(name) = requested.file_name() {
+            for dir in search_dirs {
+                let candidate = dir.join(name);
+                if candidate.exists() {
+                    return candidate;
+                }
+            }
+        }
+    }
+    if requested == Path::new("pets/ember") && dev_fallback.exists() {
+        return dev_fallback.to_path_buf();
+    }
+    requested.to_path_buf()
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use std::{fs, path::Path};
+
+    use super::resolve_pet;
+
+    #[test]
+    fn resolves_installed_then_fallback_pets() {
+        let base = std::env::temp_dir().join(format!("tokotoko-app-paths-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let data = base.join("data");
+        let exe = base.join("exe");
+        let fallback = base.join("fallback/ember");
+        fs::create_dir_all(data.join("ember")).unwrap();
+        fs::create_dir_all(exe.join("nori")).unwrap();
+        fs::create_dir_all(&fallback).unwrap();
+
+        let search = [data.clone(), exe.clone()];
+        assert_eq!(
+            resolve_pet(Path::new("pets/ember"), &search, &fallback),
+            data.join("ember")
+        );
+        assert_eq!(
+            resolve_pet(Path::new("nori"), &search, &fallback),
+            exe.join("nori")
+        );
+        let missing = base.join("missing/ember");
+        assert_eq!(resolve_pet(&missing, &search, &fallback), missing);
+        assert_eq!(
+            resolve_pet(Path::new("pets/ember"), &[], &base.join("gone")),
+            Path::new("pets/ember")
+        );
+        let _ = fs::remove_dir_all(&base);
+    }
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
